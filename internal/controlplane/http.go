@@ -1,0 +1,608 @@
+package controlplane
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tranchida/siroq/internal/broker"
+	"github.com/tranchida/siroq/internal/bundle"
+	"github.com/tranchida/siroq/internal/replay"
+	"github.com/tranchida/siroq/internal/store"
+)
+
+const maxJSONBodyBytes = 1 << 20 // 1 MiB
+
+// AuditReplayInput is the HTTP request DTO for POST /api/v1/audit/{id}/replay.
+type AuditReplayInput struct {
+	ReplayedBy         string            `json:"replayedBy,omitempty"`
+	Reason             string            `json:"reason,omitempty"`
+	OverrideHeaders    map[string]string `json:"overrideHeaders,omitempty"`
+	OverrideBody       *string           `json:"overrideBody,omitempty"`
+	OverrideBodyBase64 string            `json:"overrideBodyBase64,omitempty"`
+	TargetEngineID     string            `json:"targetEngineId,omitempty"`
+}
+
+// DLQReplayInput is the HTTP request DTO for POST /api/v1/dlq/{seq}/replay.
+type DLQReplayInput struct {
+	ReplayedBy         string            `json:"replayedBy,omitempty"`
+	Reason             string            `json:"reason,omitempty"`
+	OverrideHeaders    map[string]string `json:"overrideHeaders,omitempty"`
+	OverrideBody       *string           `json:"overrideBody,omitempty"`
+	OverrideBodyBase64 string            `json:"overrideBodyBase64,omitempty"`
+	DeleteOnSuccess    *bool             `json:"deleteOnSuccess,omitempty"`
+}
+
+// DLQPurgeInput is the HTTP request DTO for POST /api/v1/dlq/purge.
+type DLQPurgeInput struct {
+	Subject string `json:"subject,omitempty"`
+}
+
+// HTTPHandler exposes the Control Plane REST API (/api/v1/...).
+type HTTPHandler struct {
+	svc     *Service
+	version string
+	logger  *slog.Logger
+	mux     *http.ServeMux
+}
+
+// NewHTTPHandler wires all Control Plane REST endpoints.
+func NewHTTPHandler(svc *Service, version string, logger *slog.Logger) *HTTPHandler {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if version == "" {
+		version = "0.1.0-dev"
+	}
+
+	h := &HTTPHandler{
+		svc:     svc,
+		version: version,
+		logger:  logger.With("component", "http"),
+		mux:     http.NewServeMux(),
+	}
+
+	h.mux.HandleFunc("GET /healthz", h.handleHealth)
+	h.mux.HandleFunc("GET /api/v1/status", h.handleStatus)
+	h.mux.HandleFunc("GET /api/v1/engines", h.handleListEngines)
+
+	h.mux.HandleFunc("GET /api/v1/mediations", h.handleListMediations)
+	h.mux.HandleFunc("POST /api/v1/mediations/deploy", h.handleDeployMediation)
+	h.mux.HandleFunc("POST /api/v1/mediations/validate", h.handleValidateMediation)
+	h.mux.HandleFunc("GET /api/v1/mediations/{name}", h.handleGetMediation)
+	h.mux.HandleFunc("GET /api/v1/mediations/{name}/versions", h.handleListVersions)
+	h.mux.HandleFunc("POST /api/v1/mediations/{name}/rollback", h.handleRollbackMediation)
+	h.mux.HandleFunc("POST /api/v1/mediations/{name}/start", h.handleStartMediation)
+	h.mux.HandleFunc("POST /api/v1/mediations/{name}/stop", h.handleStopMediation)
+	h.mux.HandleFunc("DELETE /api/v1/mediations/{name}", h.handleDeleteMediation)
+
+	h.mux.HandleFunc("GET /api/v1/config", h.handleListConfig)
+	h.mux.HandleFunc("PUT /api/v1/config", h.handleSetConfig)
+	h.mux.HandleFunc("DELETE /api/v1/config/{scope}/{key}", h.handleDeleteConfig)
+
+	h.mux.HandleFunc("GET /api/v1/audit", h.handleQueryAudit)
+	h.mux.HandleFunc("GET /api/v1/audit/{id}", h.handleGetAudit)
+	h.mux.HandleFunc("GET /api/v1/audit/{id}/payload", h.handleGetAuditPayload)
+	h.mux.HandleFunc("POST /api/v1/audit/{id}/replay", h.handleReplayAudit)
+
+	h.mux.HandleFunc("GET /api/v1/dlq", h.handleListDLQ)
+	h.mux.HandleFunc("GET /api/v1/dlq/{seq}", h.handleGetDLQ)
+	h.mux.HandleFunc("POST /api/v1/dlq/{seq}/replay", h.handleReplayDLQ)
+	h.mux.HandleFunc("POST /api/v1/dlq/replay-batch", h.handleReplayDLQBatch)
+	h.mux.HandleFunc("DELETE /api/v1/dlq/{seq}", h.handleDeleteDLQ)
+	h.mux.HandleFunc("POST /api/v1/dlq/purge", h.handlePurgeDLQ)
+
+	return h
+}
+
+func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	h.mux.ServeHTTP(w, r)
+}
+
+func (h *HTTPHandler) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":  "ok",
+		"version": h.version,
+	})
+}
+
+func (h *HTTPHandler) handleStatus(w http.ResponseWriter, r *http.Request) {
+	summary, err := h.svc.Status(r.Context(), h.version)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
+}
+
+func (h *HTTPHandler) handleListEngines(w http.ResponseWriter, r *http.Request) {
+	engines, err := h.svc.ListEngines(r.Context())
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"engines": engines})
+}
+
+func (h *HTTPHandler) handleListMediations(w http.ResponseWriter, r *http.Request) {
+	meds, err := h.svc.ListMediations(r.Context())
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"mediations": meds})
+}
+
+func (h *HTTPHandler) handleDeployMediation(w http.ResponseWriter, r *http.Request) {
+	archive, err := readArchiveBody(w, r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	res, err := h.svc.DeployArchive(r.Context(), archive, "cli")
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func (h *HTTPHandler) handleValidateMediation(w http.ResponseWriter, r *http.Request) {
+	archive, err := readArchiveBody(w, r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	parsed, routes, err := h.svc.ValidateArchive(r.Context(), archive)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"valid":       true,
+		"name":        parsed.Manifest.Metadata.Name,
+		"version":     parsed.Manifest.Metadata.Version,
+		"targetGroup": parsed.Manifest.Spec.TargetGroup,
+		"routes":      routes,
+	})
+}
+
+func (h *HTTPHandler) handleGetMediation(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	med, err := h.svc.GetMediation(r.Context(), name)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, med)
+}
+
+func (h *HTTPHandler) handleListVersions(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	versions, err := h.svc.ListMediationVersions(r.Context(), name)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"versions": versions})
+}
+
+func (h *HTTPHandler) handleRollbackMediation(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	var req struct {
+		Version string `json:"version"`
+	}
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if req.Version == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "version is required"})
+		return
+	}
+
+	res, err := h.svc.Rollback(r.Context(), name, req.Version)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *HTTPHandler) handleStartMediation(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	med, err := h.svc.SetMediationStatus(r.Context(), name, store.StatusDeployed)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, med)
+}
+
+func (h *HTTPHandler) handleStopMediation(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	med, err := h.svc.SetMediationStatus(r.Context(), name, store.StatusStopped)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, med)
+}
+
+func (h *HTTPHandler) handleDeleteMediation(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if err := h.svc.DeleteMediation(r.Context(), name); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *HTTPHandler) handleListConfig(w http.ResponseWriter, r *http.Request) {
+	scope := r.URL.Query().Get("scope")
+	entries, err := h.svc.ListConfig(r.Context(), scope)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+}
+
+func (h *HTTPHandler) handleSetConfig(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Scope       string `json:"scope"`
+		Key         string `json:"key"`
+		Value       string `json:"value"`
+		IsSecret    bool   `json:"isSecret"`
+		Description string `json:"description"`
+	}
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	view, err := h.svc.SetConfig(r.Context(), req.Scope, req.Key, req.Value, req.IsSecret, req.Description, "cli")
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (h *HTTPHandler) handleDeleteConfig(w http.ResponseWriter, r *http.Request) {
+	scope := r.PathValue("scope")
+	key := r.PathValue("key")
+	if err := h.svc.DeleteConfig(r.Context(), scope, key); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *HTTPHandler) handleQueryAudit(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	filter := store.AuditFilter{
+		CorrelationID:    q.Get("correlation_id"),
+		ParentExchangeID: q.Get("parent_exchange_id"),
+		MediationName:    q.Get("mediation"),
+		RouteID:          q.Get("route"),
+		EngineID:         q.Get("engine_id"),
+		SourceApp:        q.Get("source_app"),
+		MessageType:      q.Get("message_type"),
+		Status:           q.Get("status"),
+		HeaderKey:        q.Get("header_key"),
+		HeaderValue:      q.Get("header_value"),
+		Search:           q.Get("search"),
+	}
+
+	if rawFrom := strings.TrimSpace(q.Get("from")); rawFrom != "" {
+		t, err := time.Parse(time.RFC3339Nano, rawFrom)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid 'from' timestamp (expected RFC3339)"})
+			return
+		}
+		filter.From = t
+	}
+	if rawTo := strings.TrimSpace(q.Get("to")); rawTo != "" {
+		t, err := time.Parse(time.RFC3339Nano, rawTo)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid 'to' timestamp (expected RFC3339)"})
+			return
+		}
+		filter.To = t
+	}
+	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
+		n, err := strconv.Atoi(rawLimit)
+		if err != nil || n < 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid 'limit' parameter"})
+			return
+		}
+		filter.Limit = n
+	}
+	if rawOffset := strings.TrimSpace(q.Get("offset")); rawOffset != "" {
+		n, err := strconv.Atoi(rawOffset)
+		if err != nil || n < 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid 'offset' parameter"})
+			return
+		}
+		filter.Offset = n
+	}
+
+	page, err := h.svc.QueryAudit(r.Context(), filter)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (h *HTTPHandler) handleGetAudit(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	ex, err := h.svc.GetAudit(r.Context(), id)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, ex)
+}
+
+func (h *HTTPHandler) handleGetAuditPayload(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	side := r.URL.Query().Get("side")
+	if strings.TrimSpace(side) == "" {
+		side = "in"
+	}
+
+	data, err := h.svc.GetAuditPayload(r.Context(), id, side)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+
+	contentType := "application/octet-stream"
+	if json.Valid(data) {
+		contentType = "application/json"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Siroq-Payload-Size", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+func (h *HTTPHandler) handleReplayAudit(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var input AuditReplayInput
+	if err := decodeOptionalJSONBody(w, r, &input); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	overrideBody, hasOverrideBody, err := resolveOverrideBody(input.OverrideBody, input.OverrideBodyBase64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	res, err := h.svc.ReplayAudit(r.Context(), replay.AuditReplayRequest{
+		ExchangeID:      id,
+		ReplayedBy:      input.ReplayedBy,
+		Reason:          input.Reason,
+		OverrideHeaders: input.OverrideHeaders,
+		OverrideBody:    overrideBody,
+		HasOverrideBody: hasOverrideBody,
+		TargetEngineID:  input.TargetEngineID,
+	})
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *HTTPHandler) handleListDLQ(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	subject := q.Get("subject")
+	var limit int
+	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
+		n, err := strconv.Atoi(rawLimit)
+		if err != nil || n < 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid 'limit' parameter"})
+			return
+		}
+		limit = n
+	}
+
+	msgs, err := h.svc.ListDLQ(r.Context(), subject, limit)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs})
+}
+
+func (h *HTTPHandler) handleGetDLQ(w http.ResponseWriter, r *http.Request) {
+	seq, err := parseDLQSeq(r.PathValue("seq"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	msg, err := h.svc.GetDLQ(r.Context(), seq)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, msg)
+}
+
+func (h *HTTPHandler) handleReplayDLQ(w http.ResponseWriter, r *http.Request) {
+	seq, err := parseDLQSeq(r.PathValue("seq"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	var input DLQReplayInput
+	if err := decodeOptionalJSONBody(w, r, &input); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	overrideBody, hasOverrideBody, err := resolveOverrideBody(input.OverrideBody, input.OverrideBodyBase64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	res, err := h.svc.ReplayDLQ(r.Context(), replay.DLQReplayRequest{
+		Sequence:        seq,
+		ReplayedBy:      input.ReplayedBy,
+		Reason:          input.Reason,
+		OverrideHeaders: input.OverrideHeaders,
+		OverrideBody:    overrideBody,
+		HasOverrideBody: hasOverrideBody,
+		DeleteOnSuccess: input.DeleteOnSuccess,
+	})
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *HTTPHandler) handleReplayDLQBatch(w http.ResponseWriter, r *http.Request) {
+	var req replay.DLQBatchReplayRequest
+	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	res, err := h.svc.ReplayDLQBatch(r.Context(), req)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *HTTPHandler) handleDeleteDLQ(w http.ResponseWriter, r *http.Request) {
+	seq, err := parseDLQSeq(r.PathValue("seq"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := h.svc.DeleteDLQ(r.Context(), seq); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *HTTPHandler) handlePurgeDLQ(w http.ResponseWriter, r *http.Request) {
+	var input DLQPurgeInput
+	if err := decodeOptionalJSONBody(w, r, &input); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := h.svc.PurgeDLQ(r.Context(), input.Subject); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *HTTPHandler) writeError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, broker.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+	case errors.Is(err, ErrValidation), errors.Is(err, bundle.ErrInvalidBundle):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	case errors.Is(err, store.ErrConflict):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+	default:
+		h.logger.Error("internal controlplane error", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+	}
+}
+
+func parseDLQSeq(raw string) (uint64, error) {
+	seq, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64)
+	if err != nil || seq == 0 {
+		return 0, fmt.Errorf("invalid dlq sequence %q", raw)
+	}
+	return seq, nil
+}
+
+func resolveOverrideBody(overrideBody *string, overrideBodyBase64 string) ([]byte, bool, error) {
+	if overrideBodyBase64 != "" {
+		decoded, err := base64.StdEncoding.DecodeString(overrideBodyBase64)
+		if err != nil {
+			return nil, false, fmt.Errorf("invalid overrideBodyBase64: %w", err)
+		}
+		return decoded, true, nil
+	}
+	if overrideBody != nil {
+		return []byte(*overrideBody), true, nil
+	}
+	return nil, false, nil
+}
+
+func decodeOptionalJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	if r.Body == nil || r.Body == http.NoBody {
+		return nil
+	}
+	limited := http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	defer limited.Close()
+	dec := json.NewDecoder(limited)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return err
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected trailing data after JSON body")
+	}
+	return nil
+}
+
+func readArchiveBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	limited := http.MaxBytesReader(w, r.Body, bundle.MaxArchiveSize)
+	defer limited.Close()
+	data, err := io.ReadAll(limited)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, errors.New("empty request body")
+	}
+	return data, nil
+}
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	limited := http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	defer limited.Close()
+	dec := json.NewDecoder(limited)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	return nil
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}

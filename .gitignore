@@ -1,0 +1,19 @@
+# Binaries & build outputs
+bin/
+/siroq
+*.exe
+*.test
+*.out
+coverage.html
+
+# Local runtime data
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# IDE & OS
+.idea/
+.vscode/
+.DS_Store
+*.swp

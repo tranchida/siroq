@@ -1,0 +1,12 @@
+apiVersion: siroq/v1
+kind: Mediation
+metadata:
+  name: hello-timer
+  version: 1.0.0
+  description: "Sample timer mediation demonstrating properties and hot-reload"
+spec:
+  targetGroup: default
+  audit:
+    level: ON_ERROR
+  requiredProperties:
+    - greeting.target

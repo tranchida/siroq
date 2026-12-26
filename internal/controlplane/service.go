@@ -1,0 +1,528 @@
+package controlplane
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/tranchida/siroq/internal/broker"
+	"github.com/tranchida/siroq/internal/bundle"
+	"github.com/tranchida/siroq/internal/crypto"
+	"github.com/tranchida/siroq/internal/engine"
+	"github.com/tranchida/siroq/internal/replay"
+	"github.com/tranchida/siroq/internal/store"
+)
+
+// ErrValidation signals that a submitted mediation bundle failed validation.
+var ErrValidation = errors.New("validation failed")
+
+// Service orchestrates mediation lifecycle, config/secrets, audit/DLQ inspection, replay, and engine fleet visibility.
+type Service struct {
+	store  store.Store
+	broker *broker.Broker
+	seal   *crypto.Seal
+	policy engine.ComponentPolicy
+	replay *replay.Service
+	logger *slog.Logger
+}
+
+// Config holds dependencies for constructing a Control Plane Service.
+type Config struct {
+	Store  store.Store
+	Broker *broker.Broker
+	Seal   *crypto.Seal
+	Policy engine.ComponentPolicy
+	Replay *replay.Service
+	Logger *slog.Logger
+}
+
+// NewService creates a Control Plane Service.
+func NewService(cfg Config) (*Service, error) {
+	if cfg.Store == nil {
+		return nil, errors.New("controlplane requires a non-nil store")
+	}
+	if cfg.Broker == nil {
+		return nil, errors.New("controlplane requires a non-nil broker")
+	}
+	if cfg.Seal == nil {
+		return nil, errors.New("controlplane requires a non-nil crypto seal")
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	replaySvc := cfg.Replay
+	if replaySvc == nil {
+		var err error
+		replaySvc, err = replay.NewService(cfg.Store, cfg.Broker, logger)
+		if err != nil {
+			return nil, fmt.Errorf("initializing replay service: %w", err)
+		}
+	}
+	return &Service{
+		store:  cfg.Store,
+		broker: cfg.Broker,
+		seal:   cfg.Seal,
+		policy: cfg.Policy,
+		replay: replaySvc,
+		logger: logger.With("component", "controlplane"),
+	}, nil
+}
+
+// DeployResult is returned after deploying a mediation archive.
+type DeployResult struct {
+	Mediation store.Mediation        `json:"mediation"`
+	Version   store.MediationVersion `json:"version"`
+	Routes    []string               `json:"routes"`
+}
+
+// ConfigView is the API-safe representation of a ConfigEntry (secrets are always masked).
+type ConfigView struct {
+	Scope       string    `json:"scope"`
+	Key         string    `json:"key"`
+	Value       string    `json:"value"`
+	IsSecret    bool      `json:"isSecret"`
+	Description string    `json:"description"`
+	UpdatedBy   string    `json:"updatedBy"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+// StatusSummary aggregates cluster health, engines, and deployed mediations.
+type StatusSummary struct {
+	Status     string                `json:"status"`
+	Version    string                `json:"version"`
+	Mediations []store.Mediation     `json:"mediations"`
+	Engines    []broker.EngineStatus `json:"engines"`
+}
+
+// SyncAllToBroker re-publishes persisted configuration and active mediations into NATS KV.
+func (s *Service) SyncAllToBroker(ctx context.Context) error {
+	configs, err := s.store.ListConfigEntries(ctx, "")
+	if err != nil {
+		return fmt.Errorf("loading persisted configs for sync: %w", err)
+	}
+	for _, c := range configs {
+		if err := s.broker.PutConfigRecord(ctx, broker.ConfigRecord{
+			Scope:     c.Scope,
+			Key:       c.Key,
+			ValueEnc:  c.ValueEnc,
+			IsSecret:  c.IsSecret,
+			UpdatedAt: c.UpdatedAt,
+		}); err != nil {
+			return fmt.Errorf("syncing config %s/%s: %w", c.Scope, c.Key, err)
+		}
+	}
+
+	mediations, err := s.store.ListMediations(ctx)
+	if err != nil {
+		return fmt.Errorf("loading persisted mediations for sync: %w", err)
+	}
+	for _, m := range mediations {
+		if m.ActiveVersion == "" {
+			continue
+		}
+		ver, err := s.store.GetMediationVersion(ctx, m.Name, m.ActiveVersion)
+		if err != nil {
+			s.logger.Warn("skipping mediation sync; active version missing", "mediation", m.Name, "version", m.ActiveVersion)
+			continue
+		}
+		if err := s.broker.PutBundleDeployment(ctx, broker.BundleDeployment{
+			MediationName: m.Name,
+			TargetGroup:   m.TargetGroup,
+			Version:       ver.Version,
+			DesiredState:  m.Status,
+			Checksum:      ver.ChecksumSHA256,
+			Archive:       ver.BundleZip,
+			UpdatedAt:     m.UpdatedAt,
+		}); err != nil {
+			return fmt.Errorf("syncing mediation %s: %w", m.Name, err)
+		}
+	}
+	return nil
+}
+
+// ValidateArchive parses and dry-run validates a bundle archive without saving or deploying it.
+func (s *Service) ValidateArchive(ctx context.Context, archive []byte) (*bundle.Bundle, []string, error) {
+	parsed, err := bundle.ParseArchive(archive)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+
+	lookup, err := s.buildStoreLookup(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	routes, err := engine.ValidateBundle(parsed, lookup, s.seal, s.policy)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	return parsed, routes, nil
+}
+
+// DeployArchive validates, stores, and broadcasts a new mediation bundle version to engines.
+func (s *Service) DeployArchive(ctx context.Context, archive []byte, actor string) (*DeployResult, error) {
+	parsed, routes, err := s.ValidateArchive(ctx, archive)
+	if err != nil {
+		return nil, err
+	}
+
+	med, ver, err := s.store.DeployMediationVersion(ctx, store.DeployMediationParams{
+		Name:           parsed.Manifest.Metadata.Name,
+		Description:    parsed.Manifest.Metadata.Description,
+		TargetGroup:    parsed.Manifest.Spec.TargetGroup,
+		Version:        parsed.Manifest.Metadata.Version,
+		ManifestYAML:   string(parsed.ManifestYAML),
+		BundleZip:      parsed.Archive,
+		ChecksumSHA256: parsed.Checksum,
+		CreatedBy:      actor,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("persisting mediation %s: %w", parsed.Manifest.Metadata.Name, err)
+	}
+
+	if err := s.broker.PutBundleDeployment(ctx, broker.BundleDeployment{
+		MediationName: med.Name,
+		TargetGroup:   med.TargetGroup,
+		Version:       ver.Version,
+		DesiredState:  store.StatusDeployed,
+		Checksum:      ver.ChecksumSHA256,
+		Archive:       ver.BundleZip,
+		UpdatedAt:     med.UpdatedAt,
+	}); err != nil {
+		return nil, fmt.Errorf("publishing deployment to NATS KV: %w", err)
+	}
+
+	s.logger.Info("mediation deployed", "mediation", med.Name, "version", ver.Version, "group", med.TargetGroup, "routes", routes)
+	return &DeployResult{
+		Mediation: *med,
+		Version:   *ver,
+		Routes:    routes,
+	}, nil
+}
+
+// Rollback switches a mediation back to a previously stored version and triggers hot-reload.
+func (s *Service) Rollback(ctx context.Context, mediationName, targetVersion string) (*DeployResult, error) {
+	ver, err := s.store.GetMediationVersion(ctx, mediationName, targetVersion)
+	if err != nil {
+		return nil, err
+	}
+
+	_, routes, err := s.ValidateArchive(ctx, ver.BundleZip)
+	if err != nil {
+		return nil, err
+	}
+
+	med, activeVer, err := s.store.SetMediationActiveVersion(ctx, mediationName, targetVersion, store.StatusDeployed)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := s.broker.PutBundleDeployment(ctx, broker.BundleDeployment{
+		MediationName: med.Name,
+		TargetGroup:   med.TargetGroup,
+		Version:       activeVer.Version,
+		DesiredState:  store.StatusDeployed,
+		Checksum:      activeVer.ChecksumSHA256,
+		Archive:       activeVer.BundleZip,
+		UpdatedAt:     med.UpdatedAt,
+	}); err != nil {
+		return nil, fmt.Errorf("publishing rollback to NATS KV: %w", err)
+	}
+
+	s.logger.Info("mediation rolled back", "mediation", med.Name, "version", activeVer.Version)
+	return &DeployResult{
+		Mediation: *med,
+		Version:   *activeVer,
+		Routes:    routes,
+	}, nil
+}
+
+// SetMediationStatus starts or stops a deployed mediation across all matching engines.
+func (s *Service) SetMediationStatus(ctx context.Context, mediationName, status string) (*store.Mediation, error) {
+	med, err := s.store.SetMediationStatus(ctx, mediationName, status)
+	if err != nil {
+		return nil, err
+	}
+	ver, err := s.store.GetMediationVersion(ctx, med.Name, med.ActiveVersion)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := s.broker.PutBundleDeployment(ctx, broker.BundleDeployment{
+		MediationName: med.Name,
+		TargetGroup:   med.TargetGroup,
+		Version:       ver.Version,
+		DesiredState:  status,
+		Checksum:      ver.ChecksumSHA256,
+		Archive:       ver.BundleZip,
+		UpdatedAt:     med.UpdatedAt,
+	}); err != nil {
+		return nil, fmt.Errorf("publishing status change to NATS KV: %w", err)
+	}
+
+	s.logger.Info("mediation status updated", "mediation", med.Name, "status", status)
+	return med, nil
+}
+
+// DeleteMediation removes a mediation from storage and instructs engines to unload it.
+func (s *Service) DeleteMediation(ctx context.Context, mediationName string) error {
+	med, err := s.store.GetMediation(ctx, mediationName)
+	if err != nil {
+		return err
+	}
+	if err := s.broker.DeleteBundleDeployment(ctx, med.TargetGroup, med.Name); err != nil {
+		return err
+	}
+	if err := s.store.DeleteMediation(ctx, mediationName); err != nil {
+		return err
+	}
+	s.logger.Info("mediation deleted", "mediation", mediationName)
+	return nil
+}
+
+// ListMediations lists all registered mediations.
+func (s *Service) ListMediations(ctx context.Context) ([]store.Mediation, error) {
+	return s.store.ListMediations(ctx)
+}
+
+// GetMediation returns metadata for a single mediation.
+func (s *Service) GetMediation(ctx context.Context, name string) (*store.Mediation, error) {
+	return s.store.GetMediation(ctx, name)
+}
+
+// ListMediationVersions returns stored version metadata for a mediation.
+func (s *Service) ListMediationVersions(ctx context.Context, name string) ([]store.MediationVersion, error) {
+	if _, err := s.store.GetMediation(ctx, name); err != nil {
+		return nil, err
+	}
+	return s.store.ListMediationVersions(ctx, name)
+}
+
+// SetConfig creates or updates a property or encrypted secret and syncs it to NATS KV.
+func (s *Service) SetConfig(
+	ctx context.Context,
+	scope, key, value string,
+	isSecret bool,
+	description, actor string,
+) (*ConfigView, error) {
+	if scope == "" {
+		scope = "global"
+	}
+	if key == "" {
+		return nil, fmt.Errorf("%w: config key must not be empty", ErrValidation)
+	}
+
+	storedVal := value
+	if isSecret {
+		enc, err := s.seal.Encrypt(value, scope+":"+key)
+		if err != nil {
+			return nil, fmt.Errorf("encrypting secret %s/%s: %w", scope, key, err)
+		}
+		storedVal = enc
+	}
+
+	saved, err := s.store.UpsertConfigEntry(ctx, store.ConfigEntry{
+		Scope:       scope,
+		Key:         key,
+		ValueEnc:    storedVal,
+		IsSecret:    isSecret,
+		Description: description,
+		UpdatedBy:   actor,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if err := s.broker.PutConfigRecord(ctx, broker.ConfigRecord{
+		Scope:     saved.Scope,
+		Key:       saved.Key,
+		ValueEnc:  saved.ValueEnc,
+		IsSecret:  saved.IsSecret,
+		UpdatedAt: saved.UpdatedAt,
+	}); err != nil {
+		return nil, fmt.Errorf("publishing config to NATS KV: %w", err)
+	}
+
+	view := toConfigView(*saved)
+	return &view, nil
+}
+
+// ListConfig returns API-safe config entries (secret values are always masked).
+func (s *Service) ListConfig(ctx context.Context, scope string) ([]ConfigView, error) {
+	entries, err := s.store.ListConfigEntries(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
+	views := make([]ConfigView, 0, len(entries))
+	for _, e := range entries {
+		views = append(views, toConfigView(e))
+	}
+	return views, nil
+}
+
+// DeleteConfig deletes a config entry from storage and NATS KV.
+func (s *Service) DeleteConfig(ctx context.Context, scope, key string) error {
+	if err := s.store.DeleteConfigEntry(ctx, scope, key); err != nil {
+		return err
+	}
+	return s.broker.DeleteConfigRecord(ctx, scope, key)
+}
+
+// ListEngines lists active engine heartbeats from NATS KV.
+func (s *Service) ListEngines(ctx context.Context) ([]broker.EngineStatus, error) {
+	return s.broker.ListEngineStatuses(ctx)
+}
+
+// Status builds an aggregated overview of the Siroq cluster.
+func (s *Service) Status(ctx context.Context, version string) (*StatusSummary, error) {
+	meds, err := s.store.ListMediations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	engines, err := s.broker.ListEngineStatuses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &StatusSummary{
+		Status:     "ok",
+		Version:    version,
+		Mediations: meds,
+		Engines:    engines,
+	}, nil
+}
+
+// QueryAudit searches persisted audit exchanges using filter criteria and pagination.
+func (s *Service) QueryAudit(ctx context.Context, filter store.AuditFilter) (*store.AuditPage, error) {
+	return s.store.QueryAuditExchanges(ctx, filter)
+}
+
+// GetAudit retrieves a single audited exchange and its step history by ID.
+func (s *Service) GetAudit(ctx context.Context, id string) (*store.AuditExchange, error) {
+	if strings.TrimSpace(id) == "" {
+		return nil, fmt.Errorf("%w: exchange id is required", ErrValidation)
+	}
+	return s.store.GetAuditExchange(ctx, id)
+}
+
+// GetAuditPayload returns the masked input or output payload bytes for an audited exchange,
+// resolving Claim-Check references from NATS Object Store when externalized.
+func (s *Service) GetAuditPayload(ctx context.Context, id, side string) ([]byte, error) {
+	if strings.TrimSpace(id) == "" {
+		return nil, fmt.Errorf("%w: exchange id is required", ErrValidation)
+	}
+	normalizedSide := strings.ToLower(strings.TrimSpace(side))
+	if normalizedSide == "" {
+		normalizedSide = "in"
+	}
+	if normalizedSide != "in" && normalizedSide != "out" {
+		return nil, fmt.Errorf("%w: invalid payload side %q (must be 'in' or 'out')", ErrValidation, side)
+	}
+
+	ex, err := s.store.GetAuditExchange(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+
+	if normalizedSide == "in" {
+		if ex.BodyInRef != "" {
+			return s.broker.GetPayload(ctx, ex.BodyInRef)
+		}
+		return ex.BodyInInline, nil
+	}
+	if ex.BodyOutRef != "" {
+		return s.broker.GetPayload(ctx, ex.BodyOutRef)
+	}
+	return ex.BodyOutInline, nil
+}
+
+// ReplayAudit replays an audited exchange (with optional overrides) via the Replay Service.
+func (s *Service) ReplayAudit(ctx context.Context, req replay.AuditReplayRequest) (*broker.ReplayResult, error) {
+	if strings.TrimSpace(req.ExchangeID) == "" {
+		return nil, fmt.Errorf("%w: exchange id is required", ErrValidation)
+	}
+	return s.replay.ReplayAuditExchange(ctx, req)
+}
+
+// ListDLQ inspects dead-lettered messages in SIROQ_DLQ ordered newest-first.
+func (s *Service) ListDLQ(ctx context.Context, subject string, limit int) ([]broker.DLQMessage, error) {
+	return s.replay.ListDLQ(ctx, subject, limit)
+}
+
+// GetDLQ retrieves a single message from SIROQ_DLQ by stream sequence.
+func (s *Service) GetDLQ(ctx context.Context, seq uint64) (*broker.DLQMessage, error) {
+	if seq == 0 {
+		return nil, fmt.Errorf("%w: dlq sequence must be greater than zero", ErrValidation)
+	}
+	return s.replay.GetDLQ(ctx, seq)
+}
+
+// ReplayDLQ replays a dead-lettered message from SIROQ_DLQ.
+func (s *Service) ReplayDLQ(ctx context.Context, req replay.DLQReplayRequest) (*broker.ReplayResult, error) {
+	if req.Sequence == 0 {
+		return nil, fmt.Errorf("%w: dlq sequence must be greater than zero", ErrValidation)
+	}
+	return s.replay.ReplayDLQMessage(ctx, req)
+}
+
+// ReplayDLQBatch replays a batch of messages from SIROQ_DLQ.
+func (s *Service) ReplayDLQBatch(ctx context.Context, req replay.DLQBatchReplayRequest) (*replay.DLQBatchReplayResult, error) {
+	return s.replay.ReplayDLQBatch(ctx, req)
+}
+
+// DeleteDLQ removes a single message from SIROQ_DLQ by stream sequence.
+func (s *Service) DeleteDLQ(ctx context.Context, seq uint64) error {
+	if seq == 0 {
+		return fmt.Errorf("%w: dlq sequence must be greater than zero", ErrValidation)
+	}
+	return s.replay.DeleteDLQ(ctx, seq)
+}
+
+// PurgeDLQ removes all (or subject-matching) messages from SIROQ_DLQ.
+func (s *Service) PurgeDLQ(ctx context.Context, subject string) error {
+	return s.replay.PurgeDLQ(ctx, subject)
+}
+
+func toConfigView(e store.ConfigEntry) ConfigView {
+	val := e.ValueEnc
+	if e.IsSecret {
+		val = "********"
+	}
+	return ConfigView{
+		Scope:       e.Scope,
+		Key:         e.Key,
+		Value:       val,
+		IsSecret:    e.IsSecret,
+		Description: e.Description,
+		UpdatedBy:   e.UpdatedBy,
+		UpdatedAt:   e.UpdatedAt,
+	}
+}
+
+type mapLookup map[string]broker.ConfigRecord
+
+func (m mapLookup) Lookup(scope, key string) (broker.ConfigRecord, bool) {
+	rec, ok := m[scope+":"+key]
+	return rec, ok
+}
+
+func (s *Service) buildStoreLookup(ctx context.Context) (engine.ConfigLookup, error) {
+	entries, err := s.store.ListConfigEntries(ctx, "")
+	if err != nil {
+		return nil, fmt.Errorf("loading config for validation: %w", err)
+	}
+	m := make(mapLookup, len(entries))
+	for _, e := range entries {
+		m[e.Scope+":"+e.Key] = broker.ConfigRecord{
+			Scope:     e.Scope,
+			Key:       e.Key,
+			ValueEnc:  e.ValueEnc,
+			IsSecret:  e.IsSecret,
+			UpdatedAt: e.UpdatedAt,
+		}
+	}
+	return m, nil
+}

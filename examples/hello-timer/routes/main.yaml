@@ -1,0 +1,17 @@
+- route:
+    id: hello-tick
+    from:
+      uri: "timer:hello?period=5000"
+      steps:
+        - setBody:
+            constant: "Hello {{prop:greeting.target}} from Siroq!"
+        - to: "direct:sink"
+
+- route:
+    id: hello-sink
+    from:
+      uri: "direct:sink"
+      steps:
+        - setHeader:
+            name: "X-Processed-By"
+            constant: "hello-timer"
