@@ -111,6 +111,19 @@ type DLQMessage struct {
 	BodySize      int               `json:"bodySize"`
 }
 
+// StreamInfo summarizes the live JetStream state of a Siroq stream.
+type StreamInfo struct {
+	Name      string    `json:"name"`
+	Subjects  []string  `json:"subjects"`
+	Messages  uint64    `json:"messages"`
+	Bytes     uint64    `json:"bytes"`
+	FirstSeq  uint64    `json:"firstSeq"`
+	LastSeq   uint64    `json:"lastSeq"`
+	Consumers int       `json:"consumers"`
+	FirstTime time.Time `json:"firstTime,omitempty"`
+	LastTime  time.Time `json:"lastTime,omitempty"`
+}
+
 // AuditSubject returns the JetStream subject for audit events of a mediation route.
 func AuditSubject(mediation, route string) string {
 	return "siroq.audit.v1." + sanitizeSubjectToken(mediation) + "." + sanitizeSubjectToken(route)

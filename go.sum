@@ -1,5 +1,7 @@
 github.com/3rg0n/webex-message-handler/go v0.6.17 h1:ZMTI4pblbaiCwg0N0cf8bpvLQb5JG3saZkkQ+JiaI3A=
 github.com/3rg0n/webex-message-handler/go v0.6.17/go.mod h1:aZA+U49Ia6H4Fivl9f4JA1jJIvjJ9tLf+bPKNYNrVAs=
+github.com/a-h/templ v0.3.1001 h1:yHDTgexACdJttyiyamcTHXr2QkIeVF1MukLy44EAhMY=
+github.com/a-h/templ v0.3.1001/go.mod h1:oCZcnKRf5jjsGpf2yELzQfodLphd2mwecwG4Crk5HBo=
 github.com/alicebob/miniredis/v2 v2.38.0 h1:nZAzCR+Lj+Vxk4ZXzm2NuKq2O33RXj1XxJ2e2uP9jiw=
 github.com/alicebob/miniredis/v2 v2.38.0/go.mod h1:TcL7YfarKPGDAthEtl5NBeHZfeUQj6OXMm/+iu5cLMM=
 github.com/antithesishq/antithesis-sdk-go v0.9.0-default-no-op h1:TfLnk/It42eZEgaWL/e+xBKBAhX9ru4mRn2+0Xeukmc=

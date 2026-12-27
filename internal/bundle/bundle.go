@@ -170,6 +170,35 @@ func PackDirectory(dir string) (*Bundle, error) {
 
 	sort.Strings(relPaths)
 
+	return PackFiles(files)
+}
+
+// PackFiles packs an in-memory map of relative file paths (e.g. "mediation.yaml",
+// "routes/main.yaml") into a deterministic ZIP archive and validates the Bundle.
+func PackFiles(files map[string][]byte) (*Bundle, error) {
+	if len(files) == 0 {
+		return nil, fmt.Errorf("%w: empty bundle files", ErrInvalidBundle)
+	}
+	if len(files) > MaxFiles {
+		return nil, fmt.Errorf("%w: exceeds max file count (%d)", ErrInvalidBundle, MaxFiles)
+	}
+
+	relPaths := make([]string, 0, len(files))
+	cleanMap := make(map[string][]byte, len(files))
+	for rawPath, data := range files {
+		cleanRel, err := sanitizeArchivePath(rawPath)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) > MaxExtractedFileSize {
+			return nil, fmt.Errorf("%w: file %s exceeds %d bytes", ErrInvalidBundle, cleanRel, MaxExtractedFileSize)
+		}
+		cleanMap[cleanRel] = data
+		relPaths = append(relPaths, cleanRel)
+	}
+
+	sort.Strings(relPaths)
+
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	for _, rel := range relPaths {
@@ -177,7 +206,7 @@ func PackDirectory(dir string) (*Bundle, error) {
 		if err != nil {
 			return nil, fmt.Errorf("creating zip entry %s: %w", rel, err)
 		}
-		if _, err := w.Write(files[rel]); err != nil {
+		if _, err := w.Write(cleanMap[rel]); err != nil {
 			return nil, fmt.Errorf("writing zip entry %s: %w", rel, err)
 		}
 	}

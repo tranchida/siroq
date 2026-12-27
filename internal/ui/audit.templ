@@ -1,0 +1,531 @@
+package ui
+
+import (
+	"fmt"
+	"net/url"
+	"strings"
+
+	"github.com/tranchida/siroq/internal/store"
+)
+
+templ AuditPage(data AuditExplorerData) {
+	@Layout(data.Meta) {
+		<div class="space-y-4">
+			<!-- Multi-criteria HTMX Filter Bar -->
+			<form
+				id="audit-filter-form"
+				hx-get="/ui/audit/table"
+				hx-trigger="submit, change delay:150ms from:select, keyup changed delay:350ms from:input"
+				hx-target="#audit-table-region"
+				hx-swap="innerHTML"
+				class="siroq-panel p-4 space-y-3"
+			>
+				<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-3 text-xs">
+					<div>
+						<label class="block text-[#576371] mb-1">Médiation</label>
+						<select name="mediation" class="w-full px-2.5 py-1.5 border border-[#DCE1E7] rounded bg-[#FFFFFF]">
+							<option value="">Toutes</option>
+							for _, m := range data.Mediations {
+								<option value={ m.Name } selected?={ data.Filter.MediationName == m.Name }>{ m.Name }</option>
+							}
+						</select>
+					</div>
+
+					<div>
+						<label class="block text-[#576371] mb-1">Statut</label>
+						<select name="status" class="w-full px-2.5 py-1.5 border border-[#DCE1E7] rounded bg-[#FFFFFF]">
+							<option value="">Tous</option>
+							for _, st := range []string{"OK", "ERROR", "DLQ", "REPLAYED"} {
+								<option value={ st } selected?={ data.Filter.Status == st }>{ st }</option>
+							}
+						</select>
+					</div>
+
+					<div>
+						<label class="block text-[#576371] mb-1">Route ID</label>
+						<input
+							type="text"
+							name="route"
+							value={ data.Filter.RouteID }
+							placeholder="ex. orders-ingest"
+							class="w-full px-2.5 py-1.5 border border-[#DCE1E7] rounded bg-[#FFFFFF] font-mono"
+						/>
+					</div>
+
+					<div>
+						<label class="block text-[#576371] mb-1">Correlation ID</label>
+						<input
+							type="text"
+							name="correlation_id"
+							value={ data.Filter.CorrelationID }
+							placeholder="UUID / corrélation"
+							class="w-full px-2.5 py-1.5 border border-[#DCE1E7] rounded bg-[#FFFFFF] font-mono"
+						/>
+					</div>
+
+					<div>
+						<label class="block text-[#576371] mb-1">Source / Type</label>
+						<input
+							type="text"
+							name="source_app"
+							value={ data.Filter.SourceApp }
+							placeholder="ex. erp-orders"
+							class="w-full px-2.5 py-1.5 border border-[#DCE1E7] rounded bg-[#FFFFFF] font-mono"
+						/>
+					</div>
+
+					<div>
+						<label class="block text-[#576371] mb-1">Recherche texte / erreur</label>
+						<input
+							type="text"
+							name="search"
+							value={ data.Filter.Search }
+							placeholder="Erreur, payload..."
+							class="w-full px-2.5 py-1.5 border border-[#DCE1E7] rounded bg-[#FFFFFF]"
+						/>
+					</div>
+				</div>
+
+				<div class="flex flex-wrap items-end justify-between gap-3 pt-2 border-t border-[#EFF2F5] text-xs">
+					<div class="flex flex-wrap items-end gap-2.5">
+						<div>
+							<label class="block text-[#576371] mb-1">Header clé</label>
+							<input
+								type="text"
+								name="header_key"
+								value={ data.Filter.HeaderKey }
+								placeholder="ex. X-Tenant"
+								class="w-36 px-2.5 py-1 border border-[#DCE1E7] rounded bg-[#FFFFFF] font-mono"
+							/>
+						</div>
+						<div>
+							<label class="block text-[#576371] mb-1">Header valeur</label>
+							<input
+								type="text"
+								name="header_value"
+								value={ data.Filter.HeaderValue }
+								placeholder="ex. EU"
+								class="w-36 px-2.5 py-1 border border-[#DCE1E7] rounded bg-[#FFFFFF] font-mono"
+							/>
+						</div>
+						<div>
+							<label class="block text-[#576371] mb-1">Depuis (UTC)</label>
+							<input
+								type="datetime-local"
+								name="from"
+								value={ data.FromRaw }
+								class="px-2 py-1 border border-[#DCE1E7] rounded bg-[#FFFFFF] font-mono"
+							/>
+						</div>
+						<div>
+							<label class="block text-[#576371] mb-1">Jusqu'à (UTC)</label>
+							<input
+								type="datetime-local"
+								name="to"
+								value={ data.ToRaw }
+								class="px-2 py-1 border border-[#DCE1E7] rounded bg-[#FFFFFF] font-mono"
+							/>
+						</div>
+					</div>
+					<div class="flex items-center gap-2">
+						<a href="/ui/audit" class="siroq-btn-secondary px-2.5 py-1.5 text-xs">Réinitialiser</a>
+						<button type="submit" class="siroq-btn-primary px-3 py-1.5 text-xs">Filtrer</button>
+					</div>
+				</div>
+			</form>
+
+			<!-- Live Audit Table Region -->
+			<section class="siroq-panel overflow-hidden">
+				<div id="audit-table-region">
+					@AuditTablePartial(data.Page, data.Filter)
+				</div>
+			</section>
+		</div>
+	}
+}
+
+templ AuditTablePartial(page store.AuditPage, filter store.AuditFilter) {
+	<div class="px-4 py-2.5 border-b border-[#DCE1E7] bg-[#FAFBFD] flex items-center justify-between text-xs text-[#576371]">
+		<span>
+			<strong class="font-mono text-[#12171D] tabular-nums">{ int64Str(page.Total) }</strong> échange(s) correspondant(s)
+		</span>
+		<div class="flex items-center gap-2">
+			if filter.Offset > 0 {
+				<button
+					type="button"
+					hx-get={ auditPageURL(filter, max(filter.Offset-effectiveAuditLimit(filter.Limit), 0)) }
+					hx-target="#audit-table-region"
+					hx-swap="innerHTML"
+					class="siroq-btn-secondary px-2 py-0.5 text-xs"
+				>
+					← Précédent
+				</button>
+			}
+			if int64(filter.Offset+len(page.Exchanges)) < page.Total {
+				<button
+					type="button"
+					hx-get={ auditPageURL(filter, filter.Offset+effectiveAuditLimit(filter.Limit)) }
+					hx-target="#audit-table-region"
+					hx-swap="innerHTML"
+					class="siroq-btn-secondary px-2 py-0.5 text-xs"
+				>
+					Suivant →
+				</button>
+			}
+		</div>
+	</div>
+
+	if len(page.Exchanges) == 0 {
+		<div class="p-6">
+			@EmptyState("Aucun échange trouvé", "Ajustez les filtres de recherche ou déclenchez une route pour générer des événements d'audit.")
+		</div>
+	} else {
+		<div class="overflow-x-auto">
+			<table class="w-full text-left text-xs">
+				<thead class="bg-[#FAFBFD] border-b border-[#DCE1E7] text-[#576371]">
+					<tr>
+						<th class="px-4 py-2 font-medium">Horodatage</th>
+						<th class="px-3 py-2 font-medium">Échange / Corrélation</th>
+						<th class="px-3 py-2 font-medium">Médiation / Route</th>
+						<th class="px-3 py-2 font-medium">Statut</th>
+						<th class="px-3 py-2 font-medium text-right">Durée</th>
+						<th class="px-3 py-2 font-medium">Erreur / Filiation</th>
+						<th class="px-4 py-2 font-medium text-right">Détail</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y divide-[#DCE1E7] tabular-nums">
+					for _, ex := range page.Exchanges {
+						<tr class="hover:bg-[#FAFBFD]">
+							<td class="px-4 py-2.5 font-mono text-[#576371] whitespace-nowrap">{ FormatTimestamp(ex.StartedAt) }</td>
+							<td class="px-3 py-2.5 font-mono">
+								<div class="text-[#12171D]" title={ ex.ID }>{ shortID(ex.ID) }</div>
+								if ex.CorrelationID != "" {
+									<div class="text-[11px] text-[#576371]" title={ ex.CorrelationID }>corr: { shortID(ex.CorrelationID) }</div>
+								}
+							</td>
+							<td class="px-3 py-2.5">
+								<div class="font-medium text-[#12171D]">{ ex.MediationName } <span class="font-mono text-[11px] text-[#576371]">v{ ex.MediationVersion }</span></div>
+								<div class="font-mono text-[11px] text-[#576371]">{ ex.RouteID }</div>
+							</td>
+							<td class="px-3 py-2.5 whitespace-nowrap">
+								@StatusBadge(ex.Status)
+							</td>
+							<td class="px-3 py-2.5 font-mono text-right text-[#576371] whitespace-nowrap">{ int64Str(ex.DurationMs) } ms</td>
+							<td class="px-3 py-2.5 max-w-xs">
+								if ex.ErrorMessage != "" {
+									<div class="font-mono text-[11px] text-[#B42318] truncate" title={ ex.ErrorMessage }>{ ex.ErrorMessage }</div>
+								}
+								if ex.ParentExchangeID != "" {
+									<div class="font-mono text-[11px] text-[#1D4ED8]">rejeu de { shortID(ex.ParentExchangeID) }</div>
+								}
+								if ex.ReplayedBy != "" && ex.ParentExchangeID == "" {
+									<div class="text-[11px] text-[#1D4ED8]">rejoué par { ex.ReplayedBy }</div>
+								}
+							</td>
+							<td class="px-4 py-2.5 text-right whitespace-nowrap">
+								<button
+									type="button"
+									hx-get={ "/ui/audit/" + url.PathEscape(ex.ID) }
+									hx-target="#inspector-drawer-body"
+									hx-swap="innerHTML"
+									@click="$dispatch('siroq-open-drawer', { title: 'Échange ' + $el.dataset.exid })"
+									data-exid={ shortID(ex.ID) }
+									class="siroq-btn-secondary px-2.5 py-1 text-[11px]"
+								>
+									Inspecter
+								</button>
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+}
+
+templ AuditDetailPartial(d AuditDetailData) {
+	<div class="space-y-4 text-xs" x-data="{ tab: 'payloads', wrap: true }">
+		<!-- Metadata Summary -->
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<div class="flex items-center gap-2">
+				@StatusBadge(d.Exchange.Status)
+				<span class="font-mono font-semibold text-[#12171D]">{ d.Exchange.MediationName } / { d.Exchange.RouteID }</span>
+			</div>
+			<span class="font-mono text-[#576371] tabular-nums">{ FormatTimestamp(d.Exchange.StartedAt) } · { int64Str(d.Exchange.DurationMs) } ms</span>
+		</div>
+
+		<div class="siroq-panel divide-y divide-[#DCE1E7]">
+			<div class="px-3.5 py-2 flex items-center justify-between gap-2">
+				<span class="text-[#576371]">Exchange ID</span>
+				<span class="font-mono text-[#12171D] break-all">{ d.Exchange.ID }</span>
+			</div>
+			<div class="px-3.5 py-2 flex items-center justify-between gap-2">
+				<span class="text-[#576371]">Correlation ID</span>
+				<a href={ templ.SafeURL("/ui/audit?correlation_id=" + url.QueryEscape(d.Exchange.CorrelationID)) } class="font-mono text-[#C45A11] hover:underline break-all">
+					{ d.Exchange.CorrelationID }
+				</a>
+			</div>
+			if d.Exchange.FromURI != "" {
+				<div class="px-3.5 py-2 flex items-center justify-between gap-2">
+					<span class="text-[#576371]">Point d'entrée</span>
+					<span class="font-mono text-[#12171D] break-all text-right">{ d.Exchange.FromURI }</span>
+				</div>
+			}
+			<div class="px-3.5 py-2 flex items-center justify-between gap-2">
+				<span class="text-[#576371]">Engine / Version</span>
+				<span class="font-mono text-[#12171D]">{ d.Exchange.EngineID } · v{ d.Exchange.MediationVersion }</span>
+			</div>
+			if d.Exchange.ParentExchangeID != "" {
+				<div class="px-3.5 py-2 flex items-center justify-between gap-2 bg-[#EEF4FF]">
+					<span class="text-[#1D4ED8] font-medium">Issu d'un rejeu (parent)</span>
+					<button
+						type="button"
+						hx-get={ "/ui/audit/" + url.PathEscape(d.Exchange.ParentExchangeID) }
+						hx-target="#inspector-drawer-body"
+						hx-swap="innerHTML"
+						class="font-mono text-[#1D4ED8] underline"
+					>
+						{ shortID(d.Exchange.ParentExchangeID) }
+					</button>
+				</div>
+			}
+			if len(d.Children) > 0 {
+				<div class="px-3.5 py-2 space-y-1 bg-[#EEF4FF]/60">
+					<div class="text-[#1D4ED8] font-medium">Filiation des rejeux ({ intStr(len(d.Children)) })</div>
+					<div class="flex flex-wrap gap-1.5">
+						for _, child := range d.Children {
+							<button
+								type="button"
+								hx-get={ "/ui/audit/" + url.PathEscape(child.ID) }
+								hx-target="#inspector-drawer-body"
+								hx-swap="innerHTML"
+								class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#FFFFFF] border border-[#C5D9FD] font-mono text-[11px] hover:border-[#1D4ED8]"
+							>
+								<span>{ shortID(child.ID) }</span>
+								<span class={ "w-1.5 h-1.5 rounded-full", statusDotClass(child.Status) }></span>
+							</button>
+						}
+					</div>
+				</div>
+			}
+		</div>
+
+		<!-- Error Callout -->
+		if d.Exchange.ErrorMessage != "" {
+			<div class="p-3 rounded border border-[#F6C5C0] bg-[#FEF0EE] text-[#9A1E15] space-y-1">
+				<div class="font-semibold">
+					Erreur
+					if d.Exchange.ErrorType != "" {
+						<span class="font-mono font-normal">({ d.Exchange.ErrorType })</span>
+					}
+				</div>
+				<pre class="font-mono text-[11.5px] whitespace-pre-wrap break-words">{ d.Exchange.ErrorMessage }</pre>
+			</div>
+		}
+
+		<!-- MessageHistory Steps -->
+		if len(d.Exchange.Steps) > 0 {
+			<div class="siroq-panel overflow-hidden">
+				<div class="px-3.5 py-2 border-b border-[#DCE1E7] bg-[#FAFBFD] font-semibold text-[#12171D]">
+					MessageHistory ({ intStr(len(d.Exchange.Steps)) } étapes)
+				</div>
+				<div class="divide-y divide-[#DCE1E7]">
+					for _, st := range d.Exchange.Steps {
+						<div class={ "px-3.5 py-2 flex items-start justify-between gap-3", templ.KV("bg-[#FEF0EE]/60", st.Status == "ERROR") }>
+							<div class="min-w-0 space-y-0.5">
+								<div class="flex items-center gap-2">
+									<span class="font-mono text-[#768390] tabular-nums">#{ intStr(st.StepIndex + 1) }</span>
+									<span class="font-mono font-medium text-[#12171D]">{ st.ProcessorID }</span>
+									@StatusBadge(st.Status)
+								</div>
+								if st.EndpointURI != "" {
+									<div class="font-mono text-[11px] text-[#576371] break-all">{ st.EndpointURI }</div>
+								}
+								if st.ErrorMessage != "" {
+									<div class="font-mono text-[11px] text-[#B42318] break-words">{ st.ErrorMessage }</div>
+								}
+							</div>
+							<span class="font-mono text-[#576371] tabular-nums shrink-0">{ int64Str(st.DurationMs) } ms</span>
+						</div>
+					}
+				</div>
+			</div>
+		}
+
+		<!-- Inspector Tabs -->
+		<div class="border-b border-[#DCE1E7] flex items-center gap-1">
+			<button type="button" @click="tab = 'payloads'" :class="tab === 'payloads' ? 'border-[#C45A11] text-[#12171D] font-semibold' : 'border-transparent text-[#576371]'" class="px-3 py-1.5 border-b-2 -mb-px">Payloads</button>
+			<button type="button" @click="tab = 'diff'" :class="tab === 'diff' ? 'border-[#C45A11] text-[#12171D] font-semibold' : 'border-transparent text-[#576371]'" class="px-3 py-1.5 border-b-2 -mb-px">Diff entrée/sortie</button>
+			<button type="button" @click="tab = 'headers'" :class="tab === 'headers' ? 'border-[#C45A11] text-[#12171D] font-semibold' : 'border-transparent text-[#576371]'" class="px-3 py-1.5 border-b-2 -mb-px">Headers ({ intStr(len(d.InHeaders) + len(d.OutHeaders)) })</button>
+			<button type="button" @click="tab = 'replay'" :class="tab === 'replay' ? 'border-[#C45A11] text-[#12171D] font-semibold' : 'border-transparent text-[#576371]'" class="px-3 py-1.5 border-b-2 -mb-px">Rejouer</button>
+		</div>
+
+		<!-- Tab: Payloads -->
+		<div x-show="tab === 'payloads'" class="space-y-3">
+			<div class="flex items-center justify-end">
+				<label class="inline-flex items-center gap-1.5 text-[11px] text-[#576371] cursor-pointer">
+					<input type="checkbox" x-model="wrap" class="rounded border-[#C2CBD5]"/>
+					Retour à la ligne
+				</label>
+			</div>
+			@payloadBox("Payload d'entrée", d.BodyInFormatted, d.BodyInKind, d.Exchange.BodyInSize, d.Exchange.BodyInRef)
+			@payloadBox("Payload de sortie", d.BodyOutFormatted, d.BodyOutKind, d.Exchange.BodyOutSize, d.Exchange.BodyOutRef)
+		</div>
+
+		<!-- Tab: Diff Entrée/Sortie -->
+		<div x-show="tab === 'diff'" style="display:none" class="space-y-2">
+			<p class="text-[11px] text-[#576371]">Différence calculée côté serveur entre le payload d'entrée et le payload de sortie.</p>
+			@DiffViewerPartial(d.DiffLines)
+		</div>
+
+		<!-- Tab: Headers -->
+		<div x-show="tab === 'headers'" style="display:none" class="space-y-3">
+			@headersTable("Headers d'entrée", d.InHeaders)
+			@headersTable("Headers de sortie", d.OutHeaders)
+		</div>
+
+		<!-- Tab: Replay / Edit & Replay -->
+		<div x-show="tab === 'replay'" style="display:none" class="space-y-3">
+			<form
+				id="audit-replay-form"
+				hx-post={ "/ui/audit/" + url.PathEscape(d.Exchange.ID) + "/replay" }
+				hx-target="#audit-replay-feedback"
+				hx-swap="innerHTML"
+				class="space-y-3"
+			>
+				<div class="space-y-1">
+					<label for="audit-replay-body" class="block font-medium text-[#12171D]">Payload à réinjecter (éditable)</label>
+					<textarea
+						id="audit-replay-body"
+						name="override_body"
+						rows="8"
+						class="w-full font-mono text-xs p-2.5 border border-[#DCE1E7] rounded bg-[#FFFFFF]"
+					>{ d.BodyInRaw }</textarea>
+					<label class="inline-flex items-center gap-1.5 text-[11px] text-[#576371]">
+						<input type="checkbox" name="use_override_body" value="1" checked class="rounded border-[#C2CBD5]"/>
+						Envoyer le contenu ci-dessus (décocher pour rejouer le payload stocké tel quel)
+					</label>
+				</div>
+
+				<div class="space-y-1">
+					<label for="audit-replay-headers" class="block font-medium text-[#12171D]">Surcharges de headers (optionnel, un <code class="font-mono">Clé=Valeur</code> par ligne)</label>
+					<textarea
+						id="audit-replay-headers"
+						name="override_headers"
+						rows="3"
+						placeholder="X-Retry-Fix=true"
+						class="w-full font-mono text-xs p-2 border border-[#DCE1E7] rounded bg-[#FFFFFF]"
+					></textarea>
+				</div>
+
+				<div class="space-y-1">
+					<label for="audit-replay-reason" class="block font-medium text-[#12171D]">Motif du rejeu</label>
+					<input
+						id="audit-replay-reason"
+						type="text"
+						name="reason"
+						placeholder="Correction payload depuis la console"
+						class="w-full px-2.5 py-1.5 border border-[#DCE1E7] rounded bg-[#FFFFFF]"
+					/>
+				</div>
+
+				<button type="submit" class="siroq-btn-primary px-3.5 py-1.5 text-xs">
+					Exécuter le rejeu
+				</button>
+				<div id="audit-replay-feedback"></div>
+			</form>
+		</div>
+	</div>
+}
+
+templ payloadBox(title, formatted, kind string, size int64, ref string) {
+	<div class="siroq-panel overflow-hidden" x-data="{ open: true }">
+		<div class="px-3.5 py-2 border-b border-[#DCE1E7] bg-[#FAFBFD] flex items-center justify-between gap-2">
+			<button type="button" @click="open = !open" class="flex items-center gap-2 font-semibold text-[#12171D]">
+				<span x-text="open ? '▾' : '▸'" class="text-[#576371]">▾</span>
+				<span>{ title }</span>
+				<span class="font-mono font-normal text-[11px] text-[#576371]">{ kind } · { FormatBytes(uint64(max(size, 0))) }</span>
+			</button>
+			if ref != "" {
+				<span class="px-1.5 py-0.5 rounded bg-[#EEF4FF] text-[#1D4ED8] font-mono text-[10.5px]">Object Store</span>
+			}
+		</div>
+		<div x-show="open" class="p-3 bg-[#FFFFFF]">
+			if formatted == "" {
+				<span class="text-[#768390] italic">Vide</span>
+			} else {
+				<pre
+					:class="wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre overflow-x-auto'"
+					class="font-mono text-[11.5px] leading-5 text-[#12171D] max-h-72 overflow-y-auto"
+				>{ formatted }</pre>
+			}
+		</div>
+	</div>
+}
+
+templ headersTable(title string, headers []HeaderPair) {
+	<div class="siroq-panel overflow-hidden">
+		<div class="px-3.5 py-2 border-b border-[#DCE1E7] bg-[#FAFBFD] font-semibold text-[#12171D]">{ title }</div>
+		if len(headers) == 0 {
+			<div class="px-3.5 py-2.5 text-[#768390]">Aucun header.</div>
+		} else {
+			<div class="divide-y divide-[#DCE1E7]">
+				for _, h := range headers {
+					<div class="px-3.5 py-1.5 flex justify-between gap-4 font-mono text-[11.5px]">
+						<span class="text-[#576371] shrink-0">{ h.Key }</span>
+						<span class={ "break-all text-right", templ.KV("text-[#B54708] font-semibold", strings.Contains(h.Value, "[REDACTED]")) }>
+							{ h.Value }
+						</span>
+					</div>
+				}
+			</div>
+		}
+	</div>
+}
+
+func effectiveAuditLimit(limit int) int {
+	if limit <= 0 {
+		return 25
+	}
+	return limit
+}
+
+func auditPageURL(f store.AuditFilter, offset int) string {
+	v := url.Values{}
+	if f.MediationName != "" {
+		v.Set("mediation", f.MediationName)
+	}
+	if f.RouteID != "" {
+		v.Set("route", f.RouteID)
+	}
+	if f.Status != "" {
+		v.Set("status", f.Status)
+	}
+	if f.CorrelationID != "" {
+		v.Set("correlation_id", f.CorrelationID)
+	}
+	if f.SourceApp != "" {
+		v.Set("source_app", f.SourceApp)
+	}
+	if f.MessageType != "" {
+		v.Set("message_type", f.MessageType)
+	}
+	if f.HeaderKey != "" {
+		v.Set("header_key", f.HeaderKey)
+	}
+	if f.HeaderValue != "" {
+		v.Set("header_value", f.HeaderValue)
+	}
+	if f.Search != "" {
+		v.Set("search", f.Search)
+	}
+	if !f.From.IsZero() {
+		v.Set("from", f.From.UTC().Format("2006-01-02T15:04"))
+	}
+	if !f.To.IsZero() {
+		v.Set("to", f.To.UTC().Format("2006-01-02T15:04"))
+	}
+	v.Set("limit", fmt.Sprintf("%d", effectiveAuditLimit(f.Limit)))
+	v.Set("offset", fmt.Sprintf("%d", offset))
+	return "/ui/audit/table?" + v.Encode()
+}

@@ -1,0 +1,252 @@
+package ui
+
+import (
+	"net/url"
+
+	"github.com/tranchida/siroq/internal/broker"
+	"github.com/tranchida/siroq/internal/controlplane"
+)
+
+templ EnginesPage(data EnginesFleetData) {
+	@Layout(data.Meta) {
+		<div class="space-y-4">
+			<div class="flex flex-wrap items-center justify-between gap-3">
+				<p class="text-xs text-[#576371]">Instances <code class="font-mono">siroq engine</code> enregistrées dans NATS KV (<code class="font-mono">siroq_engines</code>), rafraîchies automatiquement toutes les 5 secondes.</p>
+				<div class="text-xs font-mono text-[#576371] tabular-nums">
+					{ intStr(len(data.Engines)) } engine(s) · { intStr(data.TotalMediations) } médiation(s) · { intStr(data.TotalRoutes) } route(s)
+				</div>
+			</div>
+
+			<div hx-get="/ui/engines/list" hx-trigger="every 5s" hx-swap="innerHTML">
+				@EnginesFleetPartial(data.Engines)
+			</div>
+		</div>
+	}
+}
+
+templ EnginesFleetPartial(engines []broker.EngineStatus) {
+	if len(engines) == 0 {
+		@EmptyState("Aucun engine connecté", "Lancez siroq start ou siroq engine --nats-url ... pour connecter un moteur d'exécution.")
+	} else {
+		<div class="space-y-4">
+			for _, eng := range engines {
+				<section class="siroq-panel overflow-hidden">
+					<div class="px-4 py-3 border-b border-[#DCE1E7] bg-[#FAFBFD] flex flex-wrap items-center justify-between gap-3">
+						<div class="flex flex-wrap items-center gap-2.5">
+							<span class="w-2.5 h-2.5 rounded-full bg-[#157347]"></span>
+							<span class="font-mono text-sm font-semibold text-[#12171D]">{ eng.EngineID }</span>
+							<span class="px-2 py-0.5 rounded bg-[#EFF2F5] font-mono text-xs text-[#576371]">groupe: { eng.Group }</span>
+							<span class="font-mono text-xs text-[#768390]">{ eng.Version }</span>
+						</div>
+						<div class="flex items-center gap-4 text-xs font-mono text-[#576371]">
+							<span>Démarré : { FormatTimestamp(eng.StartedAt) }</span>
+							<span>Heartbeat : { RelativeTime(eng.LastSeen) }</span>
+						</div>
+					</div>
+
+					if len(eng.Mediations) == 0 {
+						<div class="px-4 py-4 text-xs text-[#576371]">Aucune médiation chargée sur cet engine.</div>
+					} else {
+						<div class="overflow-x-auto">
+							<table class="w-full text-left text-xs">
+								<thead class="border-b border-[#DCE1E7] text-[#576371]">
+									<tr>
+										<th class="px-4 py-2 font-medium">Médiation</th>
+										<th class="px-3 py-2 font-medium">Version</th>
+										<th class="px-3 py-2 font-medium">État</th>
+										<th class="px-3 py-2 font-medium">Routes chargées</th>
+										<th class="px-4 py-2 font-medium">Dernière erreur</th>
+									</tr>
+								</thead>
+								<tbody class="divide-y divide-[#DCE1E7]">
+									for _, m := range eng.Mediations {
+										<tr class="hover:bg-[#FAFBFD]">
+											<td class="px-4 py-2.5 font-medium">
+												<a href={ templ.SafeURL("/ui/mediations/" + url.PathEscape(m.Name)) } class="text-[#12171D] hover:text-[#C45A11]">
+													{ m.Name }
+												</a>
+											</td>
+											<td class="px-3 py-2.5 font-mono text-[#12171D]">{ m.Version }</td>
+											<td class="px-3 py-2.5">@StatusBadge(m.State)</td>
+											<td class="px-3 py-2.5 font-mono text-[#576371]">
+												for _, rID := range m.Routes {
+													<span class="inline-block mr-1.5 mb-0.5 px-1.5 py-0.5 rounded bg-[#F6F7F9] border border-[#DCE1E7] text-[11px]">{ rID }</span>
+												}
+											</td>
+											<td class="px-4 py-2.5 font-mono text-[#B42318]">{ m.LastError }</td>
+										</tr>
+									}
+								</tbody>
+							</table>
+						</div>
+					}
+				</section>
+			}
+		</div>
+	}
+}
+
+templ ConfigPage(data ConfigPageData) {
+	@Layout(data.Meta) {
+		<div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+			<!-- Upsert Property / Encrypted Secret Form -->
+			<section class="lg:col-span-4 siroq-panel p-4 self-start" x-data="{ isSecret: false }">
+				<h2 class="text-[13.5px] font-semibold text-[#12171D] mb-1">Ajouter ou modifier une variable</h2>
+				<p class="text-xs text-[#576371] mb-4">Les secrets sont chiffrés en AES-256-GCM au repos et dans NATS KV ; ils ne sont jamais réaffichés en clair.</p>
+
+				<form
+					hx-post="/ui/config"
+					hx-target="#config-table-region"
+					hx-swap="innerHTML"
+					@htmx:after-request="if ($event.detail.successful) { $el.reset(); isSecret = false; }"
+					class="space-y-3 text-xs"
+				>
+					<div>
+						<label for="cfg-scope" class="block text-[#576371] mb-1">Portée (scope)</label>
+						<input
+							id="cfg-scope"
+							name="scope"
+							list="cfg-scope-list"
+							value="global"
+							required
+							class="w-full px-2.5 py-1.5 border border-[#DCE1E7] rounded bg-[#FFFFFF] font-mono"
+						/>
+						<datalist id="cfg-scope-list">
+							<option value="global"></option>
+							for _, m := range data.Mediations {
+								<option value={ m.Name }></option>
+							}
+						</datalist>
+					</div>
+
+					<div>
+						<label for="cfg-key" class="block text-[#576371] mb-1">Clé (<code class="font-mono">{ "{{prop:clé}}" }</code> / <code class="font-mono">{ "{{secret:clé}}" }</code>)</label>
+						<input
+							id="cfg-key"
+							name="key"
+							type="text"
+							required
+							placeholder="ex. erp.api_token"
+							class="w-full px-2.5 py-1.5 border border-[#DCE1E7] rounded bg-[#FFFFFF] font-mono"
+						/>
+					</div>
+
+					<div>
+						<label class="inline-flex items-center gap-2 text-[#12171D] cursor-pointer">
+							<input type="checkbox" name="is_secret" value="1" x-model="isSecret" class="rounded border-[#C2CBD5]"/>
+							Chiffrer comme secret (AES-256-GCM)
+						</label>
+					</div>
+
+					<div>
+						<label for="cfg-value" class="block text-[#576371] mb-1">Valeur</label>
+						<input
+							id="cfg-value"
+							name="value"
+							:type="isSecret ? 'password' : 'text'"
+							autocomplete="new-password"
+							required
+							placeholder="Valeur de la propriété ou du secret"
+							class="w-full px-2.5 py-1.5 border border-[#DCE1E7] rounded bg-[#FFFFFF] font-mono"
+						/>
+					</div>
+
+					<div>
+						<label for="cfg-desc" class="block text-[#576371] mb-1">Description (optionnelle)</label>
+						<input
+							id="cfg-desc"
+							name="description"
+							type="text"
+							placeholder="Usage de cette variable"
+							class="w-full px-2.5 py-1.5 border border-[#DCE1E7] rounded bg-[#FFFFFF]"
+						/>
+					</div>
+
+					<button type="submit" class="siroq-btn-primary w-full py-2 text-xs">Enregistrer et synchroniser</button>
+				</form>
+			</section>
+
+			<!-- Stored Config & Secrets Table -->
+			<section class="lg:col-span-8 siroq-panel overflow-hidden">
+				<div class="px-4 py-3 border-b border-[#DCE1E7] bg-[#FAFBFD] flex flex-wrap items-center justify-between gap-3">
+					<h2 class="text-[13.5px] font-semibold text-[#12171D]">Variables &amp; Secrets synchronisés</h2>
+					<form method="GET" action="/ui/config" class="flex items-center gap-2 text-xs">
+						<select name="scope" onchange="this.form.submit()" class="px-2.5 py-1 border border-[#DCE1E7] rounded bg-[#FFFFFF] font-mono">
+							<option value="">Toutes portées</option>
+							<option value="global" selected?={ data.ScopeFilter == "global" }>global</option>
+							for _, m := range data.Mediations {
+								<option value={ m.Name } selected?={ data.ScopeFilter == m.Name }>{ m.Name }</option>
+							}
+						</select>
+					</form>
+				</div>
+
+				<div id="config-table-region">
+					@ConfigTablePartial(data.Entries, data.ScopeFilter, nil)
+				</div>
+			</section>
+		</div>
+	}
+}
+
+templ ConfigTablePartial(entries []controlplane.ConfigView, scopeFilter string, alert *ActionAlert) {
+	if alert != nil {
+		<div class="p-3 border-b border-[#DCE1E7]">
+			@ActionAlertPartial(*alert)
+		</div>
+	}
+	if len(entries) == 0 {
+		<div class="p-6">
+			@EmptyState("Aucune variable configurée", "Ajoutez des propriétés ou des secrets chiffrés via le formulaire ci-contre.")
+		</div>
+	} else {
+		<div class="overflow-x-auto">
+			<table class="w-full text-left text-xs">
+				<thead class="bg-[#FAFBFD] border-b border-[#DCE1E7] text-[#576371]">
+					<tr>
+						<th class="px-4 py-2 font-medium">Portée</th>
+						<th class="px-3 py-2 font-medium">Clé</th>
+						<th class="px-3 py-2 font-medium">Valeur</th>
+						<th class="px-3 py-2 font-medium">Description</th>
+						<th class="px-3 py-2 font-medium">Mise à jour</th>
+						<th class="px-4 py-2 font-medium text-right">Action</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y divide-[#DCE1E7]">
+					for _, e := range entries {
+						<tr class="hover:bg-[#FAFBFD]">
+							<td class="px-4 py-2.5 font-mono text-[#576371]">{ e.Scope }</td>
+							<td class="px-3 py-2.5 font-mono font-medium text-[#12171D]">
+								{ e.Key }
+								if e.IsSecret {
+									<span class="ml-1.5 px-1.5 py-0.5 rounded badge-dlq text-[10px]">secret</span>
+								}
+							</td>
+							<td class="px-3 py-2.5 font-mono text-[#12171D]">
+								if e.IsSecret {
+									<span class="text-[#768390] tracking-widest">••••••••</span>
+								} else {
+									{ e.Value }
+								}
+							</td>
+							<td class="px-3 py-2.5 text-[#576371]">{ e.Description }</td>
+							<td class="px-3 py-2.5 font-mono text-[#576371] whitespace-nowrap">{ FormatTimestamp(e.UpdatedAt) }</td>
+							<td class="px-4 py-2.5 text-right">
+								<button
+									type="button"
+									hx-delete={ "/ui/config/" + url.PathEscape(e.Scope) + "/" + url.PathEscape(e.Key) + "?scope_filter=" + url.QueryEscape(scopeFilter) }
+									hx-confirm={ "Supprimer la variable " + e.Scope + "/" + e.Key + " ?" }
+									hx-target="#config-table-region"
+									hx-swap="innerHTML"
+									class="siroq-btn-danger px-2 py-1 text-[11px]"
+								>
+									Supprimer
+								</button>
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+}

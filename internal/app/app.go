@@ -20,10 +20,11 @@ import (
 	"github.com/tranchida/siroq/internal/store"
 	"github.com/tranchida/siroq/internal/store/postgres"
 	"github.com/tranchida/siroq/internal/store/sqlite"
+	"github.com/tranchida/siroq/internal/ui"
 )
 
 // Version is the Siroq runtime version string.
-const Version = "0.2.0-phase2"
+const Version = "0.3.0-phase3"
 
 // AllInOneConfig configures a standalone single-binary Siroq instance.
 type AllInOneConfig struct {
@@ -200,7 +201,7 @@ func StartAllInOne(ctx context.Context, cfg AllInOneConfig) (*Runtime, error) {
 		return nil, fmt.Errorf("starting local engine: %w", err)
 	}
 
-	handler := controlplane.NewHTTPHandler(cpSvc, Version, logger)
+	handler := buildRootHTTPHandler(cpSvc, brk, Version, logger)
 	ln, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
 		eng.Stop()
@@ -357,7 +358,7 @@ func StartControlPlane(ctx context.Context, cfg ControlPlaneConfig) (*Runtime, e
 		return nil, err
 	}
 	srv := &http.Server{
-		Handler:           controlplane.NewHTTPHandler(svc, Version, logger),
+		Handler:           buildRootHTTPHandler(svc, brk, Version, logger),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -489,6 +490,22 @@ func StartEngine(
 		engine:  eng,
 		logger:  logger,
 	}, nil
+}
+
+func buildRootHTTPHandler(
+	svc *controlplane.Service,
+	brk *broker.Broker,
+	version string,
+	logger *slog.Logger,
+) http.Handler {
+	api := controlplane.NewHTTPHandler(svc, version, logger)
+	console := ui.NewHandler(svc, brk, version, logger)
+
+	root := http.NewServeMux()
+	root.Handle("/api/", api)
+	root.Handle("/healthz", api)
+	root.Handle("/", console)
+	return root
 }
 
 func normalizeDBDriver(dbDriver string) string {

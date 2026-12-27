@@ -1,0 +1,624 @@
+package ui
+
+import (
+	"fmt"
+	"net/url"
+	"sort"
+
+	"github.com/tranchida/siroq/internal/store"
+)
+
+templ MediationsPage(data MediationsPageData) {
+	@Layout(data.Meta) {
+		<div class="space-y-6">
+			<!-- Top bar -->
+			<div class="flex flex-wrap items-center justify-between gap-3">
+				<p class="text-xs text-[#576371]">Déploiement à chaud, validation dry-run, inspection graphique et rollback des bundles YAML.</p>
+				<a href="#deploy-panel" class="siroq-btn-primary px-3 py-1.5 text-xs">Déployer un bundle</a>
+			</div>
+
+			<!-- Registered Mediations Table -->
+			<section class="siroq-panel overflow-hidden">
+				<div class="px-4 py-3 border-b border-[#DCE1E7] flex items-center justify-between">
+					<h2 class="text-[13.5px] font-semibold text-[#12171D]">Médiations enregistrées ({ intStr(len(data.Items)) })</h2>
+				</div>
+				<div id="mediations-table-region">
+					@MediationsTablePartial(data.Items)
+				</div>
+			</section>
+
+			<!-- New Bundle Deployment Panel (YAML Editor or ZIP upload) -->
+			<section id="deploy-panel" class="siroq-panel overflow-hidden" x-data="{ mode: 'yaml' }">
+				<div class="px-4 py-3 border-b border-[#DCE1E7] flex flex-wrap items-center justify-between gap-3 bg-[#FAFBFD]">
+					<h2 class="text-[13.5px] font-semibold text-[#12171D]">Déployer ou mettre à jour un bundle</h2>
+					<div class="inline-flex rounded border border-[#DCE1E7] bg-[#FFFFFF] p-0.5 text-xs">
+						<button
+							type="button"
+							@click="mode = 'yaml'"
+							:class="mode === 'yaml' ? 'bg-[#FDF3EC] text-[#9E460B] font-semibold' : 'text-[#576371]'"
+							class="px-2.5 py-1 rounded-sm"
+						>
+							Éditeur YAML
+						</button>
+						<button
+							type="button"
+							@click="mode = 'zip'"
+							:class="mode === 'zip' ? 'bg-[#FDF3EC] text-[#9E460B] font-semibold' : 'text-[#576371]'"
+							class="px-2.5 py-1 rounded-sm"
+						>
+							Archive .zip
+						</button>
+					</div>
+				</div>
+
+				<div x-show="mode === 'yaml'" class="p-4 space-y-4">
+					<form id="new-bundle-form" class="space-y-4">
+						<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+							<div class="space-y-1.5">
+								<label for="new-manifest-yaml" class="block text-xs font-medium text-[#12171D]">Manifeste (<span class="font-mono">mediation.yaml</span>)</label>
+								<textarea id="new-manifest-yaml" name="manifest_yaml" rows="12" class="w-full font-mono text-xs p-2.5 border border-[#DCE1E7] rounded">{ data.DefaultYAML }</textarea>
+								<div class="siroq-cm-host" data-cm-target="new-manifest-yaml" data-cm-mode="yaml"></div>
+							</div>
+							<div class="space-y-1.5">
+								<div class="flex items-center justify-between gap-2">
+									<label for="new-route-yaml" class="block text-xs font-medium text-[#12171D]">Routes YAML</label>
+									<input
+										type="text"
+										name="route_filename"
+										value="routes/main.yaml"
+										class="font-mono text-xs px-2 py-0.5 border border-[#DCE1E7] rounded bg-[#FAFBFD] w-48"
+										aria-label="Chemin du fichier route"
+									/>
+								</div>
+								<textarea id="new-route-yaml" name="route_yaml" rows="12" class="w-full font-mono text-xs p-2.5 border border-[#DCE1E7] rounded">{ data.DefaultRoute }</textarea>
+								<div class="siroq-cm-host" data-cm-target="new-route-yaml" data-cm-mode="yaml"></div>
+							</div>
+						</div>
+
+						<div class="flex flex-wrap items-center gap-2.5">
+							<button
+								type="button"
+								hx-post="/ui/mediations/validate"
+								hx-include="#new-bundle-form"
+								hx-target="#new-bundle-feedback"
+								hx-swap="innerHTML"
+								class="siroq-btn-secondary px-3 py-1.5 text-xs"
+							>
+								Valider (Dry-Run)
+							</button>
+							<button
+								type="button"
+								hx-post="/ui/mediations/deploy"
+								hx-include="#new-bundle-form"
+								hx-target="#new-bundle-feedback"
+								hx-swap="innerHTML"
+								class="siroq-btn-primary px-3.5 py-1.5 text-xs"
+							>
+								Déployer à chaud
+							</button>
+						</div>
+						<div id="new-bundle-feedback"></div>
+					</form>
+				</div>
+
+				<div x-show="mode === 'zip'" style="display:none" class="p-4">
+					<form
+						hx-post="/ui/mediations/deploy-zip"
+						hx-encoding="multipart/form-data"
+						hx-target="#zip-upload-feedback"
+						hx-swap="innerHTML"
+						class="space-y-3 max-w-lg"
+					>
+						<div>
+							<label for="bundle-zip-file" class="block text-xs font-medium text-[#12171D] mb-1">Archive de médiation (.zip)</label>
+							<input
+								id="bundle-zip-file"
+								name="archive"
+								type="file"
+								accept=".zip,application/zip"
+								required
+								class="block w-full text-xs text-[#576371] file:mr-3 file:py-1.5 file:px-3 file:rounded file:border file:border-[#C2CBD5] file:bg-[#FAFBFD] file:text-xs file:font-medium file:text-[#12171D]"
+							/>
+						</div>
+						<button type="submit" class="siroq-btn-primary px-3.5 py-1.5 text-xs">Importer et déployer</button>
+						<div id="zip-upload-feedback"></div>
+					</form>
+				</div>
+			</section>
+		</div>
+	}
+}
+
+templ MediationsTablePartial(items []MediationListItem) {
+	if len(items) == 0 {
+		<div class="p-6">
+			@EmptyState("Aucune médiation déployée", "Utilisez l'éditeur YAML ci-dessous ou siroq ctl deploy pour déployer votre premier bundle.")
+		</div>
+	} else {
+		<div class="overflow-x-auto">
+			<table class="w-full text-left text-xs">
+				<thead class="bg-[#FAFBFD] border-b border-[#DCE1E7] text-[#576371]">
+					<tr>
+						<th class="px-4 py-2.5 font-medium">Médiation</th>
+						<th class="px-3 py-2.5 font-medium">Version active</th>
+						<th class="px-3 py-2.5 font-medium">Groupe</th>
+						<th class="px-3 py-2.5 font-medium">Statut</th>
+						<th class="px-3 py-2.5 font-medium">Exécution live</th>
+						<th class="px-4 py-2.5 font-medium text-right">Actions</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y divide-[#DCE1E7]">
+					for _, item := range items {
+						<tr class="hover:bg-[#FAFBFD]">
+							<td class="px-4 py-3">
+								<a href={ templ.SafeURL("/ui/mediations/" + url.PathEscape(item.Mediation.Name)) } class="font-semibold text-[#12171D] hover:text-[#C45A11]">
+									{ item.Mediation.Name }
+								</a>
+								if item.Mediation.Description != "" {
+									<div class="text-[11px] text-[#576371] truncate max-w-xs">{ item.Mediation.Description }</div>
+								}
+							</td>
+							<td class="px-3 py-3 font-mono text-[#12171D]">{ item.Mediation.ActiveVersion }</td>
+							<td class="px-3 py-3 font-mono text-[#576371]">{ item.Mediation.TargetGroup }</td>
+							<td class="px-3 py-3">
+								@StatusBadge(item.Mediation.Status)
+							</td>
+							<td class="px-3 py-3">
+								if item.FailedNodes > 0 {
+									<span class="text-[#B42318] font-medium">{ intStr(item.FailedNodes) } en échec</span>
+									if item.LastError != "" {
+										<div class="text-[11px] text-[#B42318] font-mono truncate max-w-xs">{ item.LastError }</div>
+									}
+								} else if item.RunningNodes > 0 {
+									<span class="text-[#157347] font-medium">{ intStr(item.RunningNodes) } engine(s) · { intStr(len(item.Routes)) } route(s)</span>
+								} else {
+									<span class="text-[#576371]">Aucun engine actif</span>
+								}
+							</td>
+							<td class="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
+								<a
+									href={ templ.SafeURL("/ui/mediations/" + url.PathEscape(item.Mediation.Name)) }
+									class="siroq-btn-secondary px-2 py-1 text-[11px] inline-block"
+								>
+									Ouvrir
+								</a>
+								if item.Mediation.Status == store.StatusDeployed {
+									<button
+										type="button"
+										hx-post={ "/ui/mediations/" + url.PathEscape(item.Mediation.Name) + "/stop" }
+										hx-target="#mediations-table-region"
+										hx-swap="innerHTML"
+										class="siroq-btn-secondary px-2 py-1 text-[11px]"
+									>
+										Arrêter
+									</button>
+								} else {
+									<button
+										type="button"
+										hx-post={ "/ui/mediations/" + url.PathEscape(item.Mediation.Name) + "/start" }
+										hx-target="#mediations-table-region"
+										hx-swap="innerHTML"
+										class="siroq-btn-secondary px-2 py-1 text-[11px]"
+									>
+										Démarrer
+									</button>
+								}
+								<button
+									type="button"
+									hx-delete={ "/ui/mediations/" + url.PathEscape(item.Mediation.Name) }
+									hx-confirm={ "Supprimer définitivement la médiation " + item.Mediation.Name + " ?" }
+									hx-target="#mediations-table-region"
+									hx-swap="innerHTML"
+									class="siroq-btn-danger px-2 py-1 text-[11px]"
+								>
+									Supprimer
+								</button>
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+}
+
+templ MediationDetailPage(data MediationDetailData) {
+	@Layout(data.Meta) {
+		<div class="space-y-5" x-data="{ tab: 'graph' }">
+			<!-- Header & lifecycle actions -->
+			<div class="siroq-panel p-4 flex flex-wrap items-center justify-between gap-4">
+				<div class="space-y-1 min-w-0">
+					<div class="flex flex-wrap items-center gap-2.5">
+						<a href="/ui/mediations" class="text-xs text-[#576371] hover:text-[#12171D]">← Médiations</a>
+						<span class="text-[#C2CBD5]">/</span>
+						<h2 class="text-base font-semibold text-[#12171D]">{ data.Mediation.Name }</h2>
+						<span class="px-2 py-0.5 rounded bg-[#EFF2F5] font-mono text-xs text-[#12171D]">v{ data.Mediation.ActiveVersion }</span>
+						@StatusBadge(data.Mediation.Status)
+					</div>
+					if data.Mediation.Description != "" {
+						<p class="text-xs text-[#576371]">{ data.Mediation.Description }</p>
+					}
+					<div class="flex flex-wrap items-center gap-4 text-xs text-[#576371] pt-0.5">
+						<span>Groupe : <strong class="font-mono text-[#12171D]">{ data.Mediation.TargetGroup }</strong></span>
+						<span>Routes : <strong class="font-mono text-[#12171D]">{ intStr(len(data.Graphs)) }</strong></span>
+						<span>Versions : <strong class="font-mono text-[#12171D]">{ intStr(len(data.Versions)) }</strong></span>
+						<a href={ templ.SafeURL("/ui/audit?mediation=" + url.QueryEscape(data.Mediation.Name)) } class="text-[#C45A11] hover:underline">
+							Voir l'audit de cette médiation
+						</a>
+					</div>
+				</div>
+
+				<div class="flex items-center gap-2">
+					if data.Mediation.Status == store.StatusDeployed {
+						<button
+							type="button"
+							hx-post={ "/ui/mediations/" + url.PathEscape(data.Mediation.Name) + "/stop?redirect=detail" }
+							class="siroq-btn-secondary px-3 py-1.5 text-xs"
+						>
+							Arrêter
+						</button>
+					} else {
+						<button
+							type="button"
+							hx-post={ "/ui/mediations/" + url.PathEscape(data.Mediation.Name) + "/start?redirect=detail" }
+							class="siroq-btn-primary px-3 py-1.5 text-xs"
+						>
+							Démarrer
+						</button>
+					}
+				</div>
+			</div>
+
+			<!-- Tab Strip -->
+			<div class="border-b border-[#DCE1E7] flex items-center gap-1">
+				<button
+					type="button"
+					@click="tab = 'graph'"
+					:class="tab === 'graph' ? 'border-[#C45A11] text-[#12171D] font-semibold' : 'border-transparent text-[#576371] hover:text-[#12171D]'"
+					class="px-4 py-2 text-xs border-b-2 -mb-px"
+				>
+					Graphe des routes ({ intStr(len(data.Graphs)) })
+				</button>
+				<button
+					type="button"
+					@click="tab = 'yaml'"
+					:class="tab === 'yaml' ? 'border-[#C45A11] text-[#12171D] font-semibold' : 'border-transparent text-[#576371] hover:text-[#12171D]'"
+					class="px-4 py-2 text-xs border-b-2 -mb-px"
+				>
+					YAML &amp; Ressources
+				</button>
+				<button
+					type="button"
+					@click="tab = 'versions'"
+					:class="tab === 'versions' ? 'border-[#C45A11] text-[#12171D] font-semibold' : 'border-transparent text-[#576371] hover:text-[#12171D]'"
+					class="px-4 py-2 text-xs border-b-2 -mb-px"
+				>
+					Versions &amp; Diff ({ intStr(len(data.Versions)) })
+				</button>
+			</div>
+
+			<!-- Tab 1: Read-Only Interactive SVG Route Graph + Panzoom -->
+			<div x-show="tab === 'graph'" class="space-y-4">
+				if len(data.Graphs) == 0 {
+					@EmptyState("Aucune route analysée", "Le bundle actif ne contient aucune route YAML parsable.")
+				} else {
+					for i, g := range data.Graphs {
+						<section class="siroq-panel overflow-hidden">
+							<div class="px-4 py-2.5 border-b border-[#DCE1E7] bg-[#FAFBFD] flex flex-wrap items-center justify-between gap-3">
+								<div class="min-w-0">
+									<div class="flex items-center gap-2">
+										<span class="font-mono text-xs font-semibold text-[#12171D]">{ g.RouteID }</span>
+										<span class="text-[11px] font-mono text-[#576371] truncate">{ g.FromURI }</span>
+									</div>
+									if g.Description != "" {
+										<div class="text-[11px] text-[#576371]">{ g.Description }</div>
+									}
+								</div>
+								<div id={ fmt.Sprintf("pz-ctrl-%d", i) } class="flex items-center gap-1.5 text-xs">
+									<span class="text-[11px] text-[#576371] hidden sm:inline mr-1">Cliquer un nœud pour inspecter · Ctrl+molette pour zoomer</span>
+									<button type="button" data-pz="out" class="siroq-btn-secondary px-2 py-0.5 text-xs">−</button>
+									<button type="button" data-pz="reset" class="siroq-btn-secondary px-2 py-0.5 text-xs">100%</button>
+									<button type="button" data-pz="in" class="siroq-btn-secondary px-2 py-0.5 text-xs">+</button>
+								</div>
+							</div>
+							<div
+								class="siroq-graph-stage overflow-hidden relative min-h-[190px] max-h-[540px] cursor-grab active:cursor-grabbing"
+								data-panzoom-stage
+								data-panzoom-controls={ fmt.Sprintf("pz-ctrl-%d", i) }
+							>
+								<div data-panzoom-canvas class="inline-block p-2">
+									@templ.Raw(g.SVG)
+								</div>
+							</div>
+						</section>
+					}
+				}
+
+				if len(data.EngineStates) > 0 {
+					<section class="siroq-panel overflow-hidden">
+						<div class="px-4 py-2.5 border-b border-[#DCE1E7] bg-[#FAFBFD]">
+							<h3 class="text-xs font-semibold text-[#12171D]">État live sur la flotte d'engines</h3>
+						</div>
+						<table class="w-full text-left text-xs">
+							<thead class="border-b border-[#DCE1E7] text-[#576371]">
+								<tr>
+									<th class="px-4 py-2 font-medium">Engine</th>
+									<th class="px-3 py-2 font-medium">Groupe</th>
+									<th class="px-3 py-2 font-medium">Version</th>
+									<th class="px-3 py-2 font-medium">État</th>
+									<th class="px-4 py-2 font-medium">Dernière erreur</th>
+								</tr>
+							</thead>
+							<tbody class="divide-y divide-[#DCE1E7]">
+								for _, es := range data.EngineStates {
+									<tr>
+										<td class="px-4 py-2 font-mono text-[#12171D]">{ es.EngineID }</td>
+										<td class="px-3 py-2 font-mono text-[#576371]">{ es.Group }</td>
+										<td class="px-3 py-2 font-mono">{ es.State.Version }</td>
+										<td class="px-3 py-2">@StatusBadge(es.State.State)</td>
+										<td class="px-4 py-2 font-mono text-[#B42318]">{ es.State.LastError }</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</section>
+				}
+			</div>
+
+			<!-- Tab 2: CodeMirror 6 YAML Editor + Live Dry-Run Validate + Deploy -->
+			<div x-show="tab === 'yaml'" style="display:none" class="space-y-4">
+				<form id="edit-bundle-form" class="siroq-panel p-4 space-y-4">
+					<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+						<div class="space-y-1.5">
+							<label for="edit-manifest-yaml" class="block text-xs font-medium text-[#12171D]">Manifeste (<span class="font-mono">mediation.yaml</span>)</label>
+							<textarea id="edit-manifest-yaml" name="manifest_yaml" rows="14" class="w-full font-mono text-xs p-2.5 border border-[#DCE1E7] rounded">{ data.ManifestYAML }</textarea>
+							<div class="siroq-cm-host" data-cm-target="edit-manifest-yaml" data-cm-mode="yaml"></div>
+						</div>
+
+						<div class="space-y-4">
+							for idx, rf := range data.RouteFiles {
+								<div class="space-y-1.5">
+									<div class="flex items-center justify-between">
+										<label for={ fmt.Sprintf("edit-route-%d", idx) } class="block text-xs font-medium text-[#12171D] font-mono">{ rf.File }</label>
+										<input type="hidden" name="route_filename" value={ rf.File }/>
+									</div>
+									<textarea id={ fmt.Sprintf("edit-route-%d", idx) } name="route_yaml" rows="14" class="w-full font-mono text-xs p-2.5 border border-[#DCE1E7] rounded">{ rf.YAML }</textarea>
+									<div class="siroq-cm-host" data-cm-target={ fmt.Sprintf("edit-route-%d", idx) } data-cm-mode="yaml"></div>
+								</div>
+							}
+						</div>
+					</div>
+
+					<div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#DCE1E7]">
+						<p class="text-xs text-[#576371]">Pensez à incrémenter <code class="font-mono">metadata.version</code> dans <code class="font-mono">mediation.yaml</code> pour conserver l'historique des versions.</p>
+						<div class="flex items-center gap-2">
+							<button
+								type="button"
+								hx-post="/ui/mediations/validate"
+								hx-include="#edit-bundle-form"
+								hx-target="#edit-bundle-feedback"
+								hx-swap="innerHTML"
+								class="siroq-btn-secondary px-3 py-1.5 text-xs"
+							>
+								Valider (Dry-Run)
+							</button>
+							<button
+								type="button"
+								hx-post="/ui/mediations/deploy"
+								hx-include="#edit-bundle-form"
+								hx-target="#edit-bundle-feedback"
+								hx-swap="innerHTML"
+								class="siroq-btn-primary px-3.5 py-1.5 text-xs"
+							>
+								Déployer cette version
+							</button>
+						</div>
+					</div>
+					<div id="edit-bundle-feedback"></div>
+				</form>
+			</div>
+
+			<!-- Tab 3: Versions History, Server-Side Diff & Rollback -->
+			<div x-show="tab === 'versions'" style="display:none" class="space-y-4">
+				<section class="siroq-panel overflow-hidden">
+					<div class="px-4 py-3 border-b border-[#DCE1E7] bg-[#FAFBFD]">
+						<h3 class="text-xs font-semibold text-[#12171D]">Historique des versions</h3>
+					</div>
+					<div class="overflow-x-auto">
+						<table class="w-full text-left text-xs">
+							<thead class="border-b border-[#DCE1E7] text-[#576371]">
+								<tr>
+									<th class="px-4 py-2 font-medium">Version</th>
+									<th class="px-3 py-2 font-medium">SHA-256</th>
+									<th class="px-3 py-2 font-medium">Auteur</th>
+									<th class="px-3 py-2 font-medium">Déployée le</th>
+									<th class="px-4 py-2 font-medium text-right">Action</th>
+								</tr>
+							</thead>
+							<tbody class="divide-y divide-[#DCE1E7]">
+								for _, v := range data.Versions {
+									<tr class="hover:bg-[#FAFBFD]">
+										<td class="px-4 py-2.5 font-mono font-semibold text-[#12171D]">
+											{ v.Version }
+											if v.Version == data.Mediation.ActiveVersion {
+												<span class="ml-2 px-1.5 py-0.5 rounded badge-ok text-[10px]">active</span>
+											}
+										</td>
+										<td class="px-3 py-2.5 font-mono text-[#576371]">{ shortID(v.ChecksumSHA256) }</td>
+										<td class="px-3 py-2.5 text-[#576371]">{ v.CreatedBy }</td>
+										<td class="px-3 py-2.5 font-mono text-[#576371]">{ FormatTimestamp(v.CreatedAt) }</td>
+										<td class="px-4 py-2.5 text-right">
+											if v.Version != data.Mediation.ActiveVersion {
+												<button
+													type="button"
+													hx-post={ "/ui/mediations/" + url.PathEscape(data.Mediation.Name) + "/rollback" }
+													hx-vals={ fmt.Sprintf(`{"version":%q}`, v.Version) }
+													hx-confirm={ "Basculer " + data.Mediation.Name + " vers la version " + v.Version + " ?" }
+													class="siroq-btn-secondary px-2.5 py-1 text-[11px]"
+												>
+													Rollback
+												</button>
+											}
+										</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+				</section>
+
+				if len(data.Versions) >= 2 {
+					<section class="siroq-panel overflow-hidden">
+						<form
+							hx-get={ "/ui/mediations/" + url.PathEscape(data.Mediation.Name) + "/diff" }
+							hx-target="#version-diff-output"
+							hx-swap="innerHTML"
+							class="px-4 py-3 border-b border-[#DCE1E7] bg-[#FAFBFD] flex flex-wrap items-center gap-3 text-xs"
+						>
+							<span class="font-semibold text-[#12171D]">Comparer les versions</span>
+							<select name="from" class="px-2 py-1 border border-[#DCE1E7] rounded bg-[#FFFFFF] font-mono">
+								for _, v := range data.Versions {
+									<option value={ v.Version } selected?={ v.Version == data.DiffFrom }>{ v.Version }</option>
+								}
+							</select>
+							<span class="text-[#576371]">→</span>
+							<select name="to" class="px-2 py-1 border border-[#DCE1E7] rounded bg-[#FFFFFF] font-mono">
+								for _, v := range data.Versions {
+									<option value={ v.Version } selected?={ v.Version == data.DiffTo }>{ v.Version }</option>
+								}
+							</select>
+							<button type="submit" class="siroq-btn-secondary px-2.5 py-1 text-xs">Calculer le diff</button>
+						</form>
+						<div id="version-diff-output" class="p-4">
+							@DiffViewerPartial(data.DiffLines)
+						</div>
+					</section>
+				}
+			</div>
+		</div>
+	}
+}
+
+templ ValidationResultPartial(fb ValidationFeedback) {
+	if fb.Valid {
+		<div class="p-3 rounded border border-[#BFE7D2] bg-[#EAF7F0] text-[#115E3A] text-xs space-y-1">
+			<div class="font-semibold">Bundle valide — prêt au déploiement</div>
+			<div class="font-mono">
+				{ fb.Name + "@" + fb.Version } · groupe={ fb.TargetGroup } · routes={ fmt.Sprintf("%v", fb.Routes) }
+			</div>
+		</div>
+	} else {
+		<div class="p-3 rounded border border-[#F6C5C0] bg-[#FEF0EE] text-[#9A1E15] text-xs space-y-1">
+			<div class="font-semibold">Validation échouée</div>
+			<div class="font-mono whitespace-pre-wrap break-words">{ fb.Error }</div>
+		</div>
+	}
+}
+
+templ NodeInspectorPartial(node GraphNodeDetail) {
+	<div class="space-y-4 text-xs">
+		<div class="flex items-center gap-2">
+			<span class="px-2 py-0.5 rounded bg-[#FDF3EC] text-[#9E460B] font-mono font-semibold">{ node.Kind }</span>
+			<span class="font-mono text-[#576371]">route: { node.RouteID }</span>
+			if node.Line > 0 {
+				<span class="font-mono text-[#768390]">ligne { intStr(node.Line) }</span>
+			}
+		</div>
+
+		<div class="siroq-panel divide-y divide-[#DCE1E7]">
+			<div class="px-3.5 py-2.5 flex justify-between gap-4">
+				<span class="text-[#576371]">Identifiant</span>
+				<span class="font-mono text-[#12171D]">{ node.ID }</span>
+			</div>
+			<div class="px-3.5 py-2.5 flex justify-between gap-4">
+				<span class="text-[#576371]">Libellé</span>
+				<span class="font-medium text-[#12171D]">{ node.Label }</span>
+			</div>
+			if node.Scheme != "" {
+				<div class="px-3.5 py-2.5 flex justify-between gap-4">
+					<span class="text-[#576371]">Connecteur</span>
+					<span class="font-mono text-[#12171D]">{ node.Scheme }</span>
+				</div>
+			}
+			if node.URI != "" {
+				<div class="px-3.5 py-2.5 space-y-1">
+					<div class="text-[#576371]">URI (secrets masqués)</div>
+					<div class="font-mono text-[#12171D] bg-[#F6F7F9] p-2 rounded border border-[#DCE1E7] break-all">{ node.URI }</div>
+				</div>
+			}
+			if node.Expression != "" {
+				<div class="px-3.5 py-2.5 space-y-1">
+					<div class="text-[#576371]">Expression</div>
+					<div class="font-mono text-[#12171D] bg-[#F6F7F9] p-2 rounded border border-[#DCE1E7] break-all">{ node.Expression }</div>
+				</div>
+			}
+			if node.Ref != "" {
+				<div class="px-3.5 py-2.5 flex justify-between gap-4">
+					<span class="text-[#576371]">Référence bean</span>
+					<span class="font-mono text-[#12171D]">{ node.Ref }</span>
+				</div>
+			}
+		</div>
+
+		if len(node.Attributes) > 0 {
+			<div class="siroq-panel overflow-hidden">
+				<div class="px-3.5 py-2 border-b border-[#DCE1E7] bg-[#FAFBFD] font-semibold text-[#12171D]">Attributs &amp; paramètres</div>
+				<div class="divide-y divide-[#DCE1E7]">
+					for _, k := range sortedMapKeys(node.Attributes) {
+						<div class="px-3.5 py-2 flex justify-between gap-4">
+							<span class="font-mono text-[#576371]">{ k }</span>
+							<span class="font-mono text-[#12171D] break-all text-right">{ node.Attributes[k] }</span>
+						</div>
+					}
+				</div>
+			</div>
+		}
+	</div>
+}
+
+templ DiffViewerPartial(lines []DiffLine) {
+	if len(lines) == 0 {
+		<p class="text-xs text-[#576371]">Aucun contenu à comparer.</p>
+	} else if !HasDiffChanges(lines) {
+		<p class="text-xs text-[#157347]">Aucune différence détectée.</p>
+	} else {
+		<div class="border border-[#DCE1E7] rounded overflow-x-auto font-mono text-[11.5px] leading-5 bg-[#FFFFFF]">
+			for _, line := range lines {
+				<div class={ "flex px-2 whitespace-pre",
+					templ.KV("diff-add", line.Kind == "add"),
+					templ.KV("diff-del", line.Kind == "del"),
+					templ.KV("diff-ctx", line.Kind == "ctx") }>
+					<span class="w-9 shrink-0 text-right pr-2 text-[#768390] select-none tabular-nums">
+						if line.OldLine > 0 {
+							{ intStr(line.OldLine) }
+						}
+					</span>
+					<span class="w-9 shrink-0 text-right pr-2 text-[#768390] select-none tabular-nums">
+						if line.NewLine > 0 {
+							{ intStr(line.NewLine) }
+						}
+					</span>
+					<span class="w-4 shrink-0 select-none font-bold">
+						if line.Kind == "add" {
+							+
+						} else if line.Kind == "del" {
+							-
+						} else {
+							{ " " }
+						}
+					</span>
+					<span class="flex-1">{ line.Text }</span>
+				</div>
+			}
+		</div>
+	}
+}
+
+func sortedMapKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}

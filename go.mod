@@ -3,6 +3,7 @@ module github.com/tranchida/siroq
 go 1.27.0
 
 require (
+	github.com/a-h/templ v0.3.1001
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/nats-io/nats-server/v2 v2.15.3

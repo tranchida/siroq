@@ -1,6 +1,7 @@
 package controlplane
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	yamldsl "github.com/tranchida/gocamel/dsl/yaml"
 	"github.com/tranchida/siroq/internal/broker"
 	"github.com/tranchida/siroq/internal/bundle"
 	"github.com/tranchida/siroq/internal/crypto"
@@ -96,6 +98,31 @@ type StatusSummary struct {
 	Version    string                `json:"version"`
 	Mediations []store.Mediation     `json:"mediations"`
 	Engines    []broker.EngineStatus `json:"engines"`
+}
+
+// AuditStats holds aggregate counts of persisted audit exchanges by status.
+type AuditStats struct {
+	Total    int64 `json:"total"`
+	OK       int64 `json:"ok"`
+	Error    int64 `json:"error"`
+	DLQ      int64 `json:"dlq"`
+	Replayed int64 `json:"replayed"`
+}
+
+// RouteFileGraph pairs a bundle route file with its parsed, secret-free AST graph.
+type RouteFileGraph struct {
+	File  string         `json:"file"`
+	YAML  string         `json:"yaml"`
+	Graph *yamldsl.Graph `json:"graph"`
+}
+
+// MediationBundleDetail holds the parsed bundle contents and route graphs for a mediation version.
+type MediationBundleDetail struct {
+	Mediation   store.Mediation        `json:"mediation"`
+	Version     store.MediationVersion `json:"version"`
+	Bundle      *bundle.Bundle         `json:"-"`
+	RouteFiles  []RouteFileGraph       `json:"routeFiles"`
+	AllRoutes   []*yamldsl.RouteSpec   `json:"allRoutes"`
 }
 
 // SyncAllToBroker re-publishes persisted configuration and active mediations into NATS KV.
@@ -484,6 +511,109 @@ func (s *Service) DeleteDLQ(ctx context.Context, seq uint64) error {
 // PurgeDLQ removes all (or subject-matching) messages from SIROQ_DLQ.
 func (s *Service) PurgeDLQ(ctx context.Context, subject string) error {
 	return s.replay.PurgeDLQ(ctx, subject)
+}
+
+// ListStreams returns live JetStream stream metrics for Siroq's managed streams.
+func (s *Service) ListStreams(ctx context.Context) ([]broker.StreamInfo, error) {
+	return s.broker.ListStreams(ctx)
+}
+
+// ListStreamMessages inspects recent messages from a specific JetStream stream.
+func (s *Service) ListStreamMessages(ctx context.Context, streamName, subject string, limit int) ([]broker.DLQMessage, error) {
+	return s.broker.ListStreamMessages(ctx, streamName, subject, limit)
+}
+
+// AuditStats returns total and per-status counts of persisted audit exchanges.
+func (s *Service) AuditStats(ctx context.Context) (*AuditStats, error) {
+	all, err := s.store.QueryAuditExchanges(ctx, store.AuditFilter{Limit: 1})
+	if err != nil {
+		return nil, err
+	}
+	okPage, err := s.store.QueryAuditExchanges(ctx, store.AuditFilter{Status: store.AuditStatusOK, Limit: 1})
+	if err != nil {
+		return nil, err
+	}
+	errPage, err := s.store.QueryAuditExchanges(ctx, store.AuditFilter{Status: store.AuditStatusError, Limit: 1})
+	if err != nil {
+		return nil, err
+	}
+	dlqPage, err := s.store.QueryAuditExchanges(ctx, store.AuditFilter{Status: store.AuditStatusDLQ, Limit: 1})
+	if err != nil {
+		return nil, err
+	}
+	repPage, err := s.store.QueryAuditExchanges(ctx, store.AuditFilter{Status: store.AuditStatusReplayed, Limit: 1})
+	if err != nil {
+		return nil, err
+	}
+	return &AuditStats{
+		Total:    all.Total,
+		OK:       okPage.Total,
+		Error:    errPage.Total,
+		DLQ:      dlqPage.Total,
+		Replayed: repPage.Total,
+	}, nil
+}
+
+// GetMediationBundle loads a stored mediation version (or its active version when version == ""),
+// unpacks its ZIP archive, and builds secret-free AST graphs for every route file.
+func (s *Service) GetMediationBundle(ctx context.Context, name, version string) (*MediationBundleDetail, error) {
+	med, err := s.store.GetMediation(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(version) == "" {
+		version = med.ActiveVersion
+	}
+	ver, err := s.store.GetMediationVersion(ctx, name, version)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := bundle.ParseArchive(ver.BundleZip)
+	if err != nil {
+		return nil, fmt.Errorf("parsing stored bundle %s@%s: %w", name, version, err)
+	}
+
+	routeFiles := make([]RouteFileGraph, 0, len(parsed.Routes))
+	var allRoutes []*yamldsl.RouteSpec
+	for _, rf := range parsed.SortedRouteNames() {
+		raw := parsed.Routes[rf]
+		graph, gErr := yamldsl.ParseGraph(bytes.NewReader(raw))
+		if gErr != nil {
+			graph = &yamldsl.Graph{}
+		}
+		routeFiles = append(routeFiles, RouteFileGraph{
+			File:  rf,
+			YAML:  string(raw),
+			Graph: graph,
+		})
+		allRoutes = append(allRoutes, graph.Routes...)
+	}
+
+	return &MediationBundleDetail{
+		Mediation:  *med,
+		Version:    *ver,
+		Bundle:     parsed,
+		RouteFiles: routeFiles,
+		AllRoutes:  allRoutes,
+	}, nil
+}
+
+// ValidateBundleFiles packs in-memory bundle files and dry-run validates them without persisting.
+func (s *Service) ValidateBundleFiles(ctx context.Context, files map[string][]byte) (*bundle.Bundle, []string, error) {
+	packed, err := bundle.PackFiles(files)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	return s.ValidateArchive(ctx, packed.Archive)
+}
+
+// DeployBundleFiles packs in-memory bundle files, validates them, and hot-deploys the bundle.
+func (s *Service) DeployBundleFiles(ctx context.Context, files map[string][]byte, actor string) (*DeployResult, error) {
+	packed, err := bundle.PackFiles(files)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	return s.DeployArchive(ctx, packed.Archive, actor)
 }
 
 func toConfigView(e store.ConfigEntry) ConfigView {

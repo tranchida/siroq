@@ -1,0 +1,191 @@
+@import "tailwindcss";
+@source "../../internal/ui";
+
+:root {
+  --bg-canvas: #F6F7F9;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #EFF2F5;
+  --ink-primary: #12171D;
+  --ink-muted: #576371;
+  --border-hairline: #DCE1E7;
+  --border-strong: #C2CBD5;
+  --accent-sirocco: #C45A11;
+  --accent-sirocco-hover: #9E460B;
+  --accent-sirocco-soft: #FDF3EC;
+
+  --sig-ok: #157347;
+  --sig-ok-bg: #EAF7F0;
+  --sig-err: #B42318;
+  --sig-err-bg: #FEF0EE;
+  --sig-dlq: #B54708;
+  --sig-dlq-bg: #FEF6E7;
+  --sig-replay: #1D4ED8;
+  --sig-replay-bg: #EEF4FF;
+}
+
+@layer base {
+  html, body {
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    font-family: "IBM Plex Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  code, pre, .font-mono {
+    font-family: "IBM Plex Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  button, a, input, select, textarea {
+    outline-color: var(--accent-sirocco);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Operational surface panels with crisp 1px structural rules */
+.siroq-panel {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+}
+
+.siroq-btn-primary {
+  background-color: var(--accent-sirocco);
+  color: #FFFFFF;
+  border: 1px solid var(--accent-sirocco);
+  border-radius: 4px;
+  font-weight: 500;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.siroq-btn-primary:hover {
+  background-color: var(--accent-sirocco-hover);
+  border-color: var(--accent-sirocco-hover);
+}
+
+.siroq-btn-secondary {
+  background-color: var(--bg-surface);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  font-weight: 500;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.siroq-btn-secondary:hover {
+  background-color: var(--bg-subtle);
+}
+
+.siroq-btn-danger {
+  background-color: var(--sig-err-bg);
+  color: var(--sig-err);
+  border: 1px solid #F5C2BE;
+  border-radius: 4px;
+  font-weight: 500;
+}
+.siroq-btn-danger:hover {
+  background-color: #FCE2DF;
+}
+
+/* Status pills */
+.badge-ok {
+  color: var(--sig-ok);
+  background-color: var(--sig-ok-bg);
+  border: 1px solid #BFE7D2;
+}
+.badge-error {
+  color: var(--sig-err);
+  background-color: var(--sig-err-bg);
+  border: 1px solid #F6C5C0;
+}
+.badge-dlq {
+  color: var(--sig-dlq);
+  background-color: var(--sig-dlq-bg);
+  border: 1px solid #F6D8A8;
+}
+.badge-replayed {
+  color: var(--sig-replay);
+  background-color: var(--sig-replay-bg);
+  border: 1px solid #C5D9FD;
+}
+.badge-muted {
+  color: var(--ink-muted);
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+/* Navigation active indicator */
+.nav-link-active {
+  background-color: var(--accent-sirocco-soft);
+  color: var(--accent-sirocco-hover);
+  border-left: 2px solid var(--accent-sirocco);
+  font-weight: 600;
+}
+
+/* HTMX loading indicators */
+.htmx-indicator {
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.htmx-request .htmx-indicator,
+.htmx-request.htmx-indicator {
+  opacity: 1;
+}
+
+/* SVG Route Graph interactive nodes */
+.siroq-graph-stage {
+  background-color: #FAFBFD;
+  background-image: radial-gradient(#D4DBE3 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.siroq-graph-node {
+  cursor: pointer;
+}
+.siroq-graph-node:hover .node-box {
+  stroke: var(--accent-sirocco);
+  stroke-width: 2;
+}
+.siroq-graph-node:focus-visible .node-box {
+  stroke: var(--accent-sirocco);
+  stroke-width: 2.5;
+}
+
+/* CodeMirror sizing */
+.siroq-cm-host .cm-editor {
+  min-height: 280px;
+  max-height: 62vh;
+}
+.siroq-cm-host-sm .cm-editor {
+  min-height: 160px;
+  max-height: 40vh;
+}
+
+/* Diff styling */
+.diff-add {
+  background-color: #EAF7F0;
+  color: #115E3A;
+}
+.diff-del {
+  background-color: #FEF0EE;
+  color: #9A1E15;
+}
+.diff-ctx {
+  color: var(--ink-primary);
+}
+
+/* Live SSE indicator dot */
+@keyframes siroq-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.sse-dot-live {
+  animation: siroq-pulse 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sse-dot-live {
+    animation: none;
+  }
+}

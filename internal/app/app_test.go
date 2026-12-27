@@ -2,6 +2,8 @@ package app_test
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -394,4 +396,53 @@ spec:
 		t.Fatal(err)
 	}
 	return dir
+}
+
+func TestAllInOneWebConsoleAndAPI(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	rt, err := app.StartAllInOne(ctx, app.AllInOneConfig{
+		HTTPAddr: "127.0.0.1:0",
+		DataDir:  t.TempDir(),
+		NATSPort: -1,
+		Group:    "default",
+		EngineID: "console-e2e-engine",
+	})
+	if err != nil {
+		t.Fatalf("StartAllInOne() error = %v", err)
+	}
+	defer func() {
+		shutCtx, shutCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer shutCancel()
+		if err := rt.Shutdown(shutCtx); err != nil {
+			t.Errorf("Shutdown() error = %v", err)
+		}
+	}()
+
+	baseURL := "http://" + rt.HTTPAddr
+	for _, path := range []string{
+		"/healthz",
+		"/api/v1/status",
+		"/ui/",
+		"/ui/mediations",
+		"/ui/audit",
+		"/ui/dlq",
+		"/ui/engines",
+		"/ui/config",
+		"/static/css/app.css",
+		"/static/vendor/htmx.min.js",
+		"/static/vendor/codemirror-yaml.min.js",
+		"/static/vendor/panzoom.min.js",
+	} {
+		resp, err := http.Get(baseURL + path) // #nosec G107 -- local ephemeral test server
+		if err != nil {
+			t.Fatalf("GET %s error = %v", path, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || len(body) == 0 {
+			t.Fatalf("GET %s = %d (len=%d), want 200 non-empty", path, resp.StatusCode, len(body))
+		}
+	}
 }

@@ -3,9 +3,10 @@
 **Enterprise Service Bus in Go** powered by [GoCamel](https://github.com/tranchida/gocamel) and **NATS JetStream**.
 
 Single multi-role binary (`siroq`):
-- **Standalone (`siroq start`)**: embedded NATS JetStream + SQLite WAL (or PostgreSQL) + Control Plane REST API + embedded Auditor + local GoCamel Engine.
+- **Standalone (`siroq start`)**: embedded NATS JetStream + SQLite WAL (or PostgreSQL) + Control Plane REST API + embedded Web Console (`http://127.0.0.1:8080/ui/`) + embedded Auditor + local GoCamel Engine.
 - **Distributed**: run `siroq control-plane`, `siroq engine`, and `siroq auditor` separately against an external NATS cluster and SQLite or PostgreSQL (`--db-driver postgres --dsn ...`).
 - **CLI (`siroq ctl`)**: validate, deploy, hot-reload, rollback, start/stop mediations, manage properties/encrypted secrets, inspect audit logs, manage DLQ, and replay exchanges.
+- **Embedded Web Console (`templ` + HTMX + SSE + Alpine.js + Tailwind CSS)**: built into the single Go binary via `//go:embed` with zero Node.js dependency at `go build` time — includes real-time SSE Dashboard, Mediations (SVG + `panzoom` route graph, CodeMirror 6 YAML editor with live dry-run validation, version diff & rollback), Audit Explorer (detail drawer, server-side input/output diff, `MessageHistory`, edit & replay), JetStream Queues/DLQ Inspector, Engines Fleet, and Config & Secrets management.
 
 ## Quick Start
 

@@ -586,6 +586,85 @@ func (b *Broker) PurgeDLQ(ctx context.Context, subject string) error {
 	return nil
 }
 
+// ListStreams returns live JetStream statistics for Siroq's core streams.
+func (b *Broker) ListStreams(ctx context.Context) ([]StreamInfo, error) {
+	if b == nil || b.js == nil {
+		return nil, errors.New("broker JetStream context is not initialized")
+	}
+	names := []string{StreamMessages, StreamDLQ, StreamAudit, StreamEvents}
+	out := make([]StreamInfo, 0, len(names))
+	for _, name := range names {
+		stream, err := b.js.Stream(ctx, name)
+		if err != nil {
+			continue
+		}
+		info, err := stream.Info(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("reading stream info %s: %w", name, err)
+		}
+		out = append(out, StreamInfo{
+			Name:      info.Config.Name,
+			Subjects:  append([]string(nil), info.Config.Subjects...),
+			Messages:  info.State.Msgs,
+			Bytes:     info.State.Bytes,
+			FirstSeq:  info.State.FirstSeq,
+			LastSeq:   info.State.LastSeq,
+			Consumers: info.State.Consumers,
+			FirstTime: info.State.FirstTime.UTC(),
+			LastTime:  info.State.LastTime.UTC(),
+		})
+	}
+	return out, nil
+}
+
+// ListStreamMessages inspects recent messages from any Siroq JetStream stream (newest-first).
+func (b *Broker) ListStreamMessages(ctx context.Context, streamName, subject string, limit int) ([]DLQMessage, error) {
+	if b == nil || b.js == nil {
+		return nil, errors.New("broker JetStream context is not initialized")
+	}
+	if limit <= 0 {
+		limit = defaultDLQListLimit
+	}
+	if limit > maxDLQListLimit {
+		limit = maxDLQListLimit
+	}
+	stream, err := b.js.Stream(ctx, streamName)
+	if err != nil {
+		return nil, fmt.Errorf("opening stream %s: %w", streamName, err)
+	}
+	info, err := stream.Info(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("reading stream info %s: %w", streamName, err)
+	}
+	if info.State.Msgs == 0 || info.State.LastSeq == 0 || info.State.LastSeq < info.State.FirstSeq {
+		return []DLQMessage{}, nil
+	}
+
+	out := make([]DLQMessage, 0, min(limit, int(info.State.Msgs)))
+	for seq := info.State.LastSeq; seq >= info.State.FirstSeq && len(out) < limit; seq-- {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		raw, err := stream.GetMsg(ctx, seq)
+		if err != nil {
+			if isJSMsgNotFound(err) {
+				if seq == 0 {
+					break
+				}
+				continue
+			}
+			return nil, fmt.Errorf("reading message %d from %s: %w", seq, streamName, err)
+		}
+		if subject == "" || matchNATSSubject(subject, raw.Subject) {
+			out = append(out, rawToDLQMessage(raw))
+		}
+		if seq == 0 {
+			break
+		}
+	}
+	return out, nil
+}
+
 func rawToDLQMessage(raw *jetstream.RawStreamMsg) DLQMessage {
 	msg := DLQMessage{
 		Sequence:  raw.Sequence,
