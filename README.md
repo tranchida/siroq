@@ -51,6 +51,19 @@ make build
 ./bin/siroq ctl dlq purge --subject "siroq.dlq.orders.*"
 ```
 
+## Phase 4: gRPC SDK Gateway & Polyglot SDKs
+
+- **Protobuf Contract**: `proto/siroq/v1/gateway.proto` + `proto/buf.yaml` / `proto/buf.gen.yaml` enforcing Siroq's canonical Envelope (`message_id` UUIDv7, `correlation_id`, `source`, `type`, `destination`, `content_type`, `timestamp`, `idempotency_key`, W3C `traceparent`/`tracestate`, `headers`, `body`, Claim-Check `payload_ref`).
+- **Gateway Role**: embedded in `siroq start` (`--grpc-addr 127.0.0.1:9443` + HTTP fallback `/gateway/v1/publish` & `/gateway/v1/request`) or standalone via `./bin/siroq gateway --nats-url nats://... --grpc-addr :9443`.
+- **Scoped SDK API Keys**: `./bin/siroq ctl apikey create --name erp --source erp-orders --publish "orders.>" --subscribe "orders.>"` (live-synced via NATS KV).
+- **Polyglot SDKs (each with built-in Mock TestKit & CTK)**:
+  - Go: `sdk/go` (`sdk/go/siroqtest`)
+  - TypeScript: `sdk/ts` (`@siroq/sdk`, Zod + AsyncIterable)
+  - Python: `sdk/python` (`siroq-client`, asyncio + sync + Pydantic v2)
+  - Rust: `sdk/rust` (`siroq-client`, `tonic` + `tokio` + compile-time Type-State `EnvelopeBuilder`)
+  - Java 21+: `sdk/java` (`io.siroq:siroq-client`, records + `@SiroqListener`)
+- **Run full 5-language CTK & cross-language E2E**: `./scripts/run-ctk.sh` (or `make ctk`).
+
 ## Development
 
 ```bash

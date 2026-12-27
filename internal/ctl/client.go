@@ -16,6 +16,7 @@ import (
 	"github.com/tranchida/siroq/internal/broker"
 	"github.com/tranchida/siroq/internal/bundle"
 	"github.com/tranchida/siroq/internal/controlplane"
+	"github.com/tranchida/siroq/internal/gateway"
 	"github.com/tranchida/siroq/internal/replay"
 	"github.com/tranchida/siroq/internal/store"
 )
@@ -347,6 +348,31 @@ func (c *Client) WaitUntilRunning(ctx context.Context, name, version string, tim
 		}
 	}
 	return fmt.Errorf("timed out waiting for %s@%s to become RUNNING on an engine", name, version)
+}
+
+// CreateSDKKey mints a scoped SDK API key on the Control Plane.
+func (c *Client) CreateSDKKey(ctx context.Context, p controlplane.CreateSDKKeyParams) (*controlplane.CreateSDKKeyResult, error) {
+	var out controlplane.CreateSDKKeyResult
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/api-keys", p, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListSDKKeys lists active SDK API key policies.
+func (c *Client) ListSDKKeys(ctx context.Context) ([]gateway.KeyPolicy, error) {
+	var resp struct {
+		Keys []gateway.KeyPolicy `json:"keys"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/api-keys", nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Keys, nil
+}
+
+// RevokeSDKKey revokes an SDK API key by hash.
+func (c *Client) RevokeSDKKey(ctx context.Context, keyHash string) error {
+	return c.doJSON(ctx, http.MethodDelete, "/api/v1/api-keys/"+url.PathEscape(keyHash), nil, nil)
 }
 
 func loadBundleBytes(path string) ([]byte, error) {

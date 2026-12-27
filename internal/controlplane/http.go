@@ -87,6 +87,10 @@ func NewHTTPHandler(svc *Service, version string, logger *slog.Logger) *HTTPHand
 	h.mux.HandleFunc("PUT /api/v1/config", h.handleSetConfig)
 	h.mux.HandleFunc("DELETE /api/v1/config/{scope}/{key}", h.handleDeleteConfig)
 
+	h.mux.HandleFunc("GET /api/v1/api-keys", h.handleListSDKKeys)
+	h.mux.HandleFunc("POST /api/v1/api-keys", h.handleCreateSDKKey)
+	h.mux.HandleFunc("DELETE /api/v1/api-keys/{hash}", h.handleRevokeSDKKey)
+
 	h.mux.HandleFunc("GET /api/v1/audit", h.handleQueryAudit)
 	h.mux.HandleFunc("GET /api/v1/audit/{id}", h.handleGetAudit)
 	h.mux.HandleFunc("GET /api/v1/audit/{id}/payload", h.handleGetAuditPayload)
@@ -283,6 +287,38 @@ func (h *HTTPHandler) handleDeleteConfig(w http.ResponseWriter, r *http.Request)
 	scope := r.PathValue("scope")
 	key := r.PathValue("key")
 	if err := h.svc.DeleteConfig(r.Context(), scope, key); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *HTTPHandler) handleListSDKKeys(w http.ResponseWriter, r *http.Request) {
+	keys, err := h.svc.ListSDKKeys(r.Context())
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
+}
+
+func (h *HTTPHandler) handleCreateSDKKey(w http.ResponseWriter, r *http.Request) {
+	var req CreateSDKKeyParams
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	res, err := h.svc.CreateSDKKey(r.Context(), req)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func (h *HTTPHandler) handleRevokeSDKKey(w http.ResponseWriter, r *http.Request) {
+	hash := r.PathValue("hash")
+	if err := h.svc.RevokeSDKKey(r.Context(), hash); err != nil {
 		h.writeError(w, err)
 		return
 	}

@@ -396,6 +396,9 @@ func (e *Engine) loadInitialConfig(ctx context.Context) error {
 		return err
 	}
 	for _, k := range keys {
+		if strings.HasPrefix(k, "sdkkey.") {
+			continue
+		}
 		entry, err := e.opts.Broker.ConfigKV().Get(ctx, k)
 		if err != nil {
 			if errors.Is(err, jetstream.ErrKeyNotFound) {
@@ -425,7 +428,7 @@ func (e *Engine) watchConfigLoop(ctx context.Context, watcher jetstream.KeyWatch
 			if !ok {
 				return
 			}
-			if entry == nil {
+			if entry == nil || strings.HasPrefix(entry.Key(), "sdkkey.") {
 				continue
 			}
 			if entry.Operation() == jetstream.KeyValueDelete || entry.Operation() == jetstream.KeyValuePurge {

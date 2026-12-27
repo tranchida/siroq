@@ -46,6 +46,8 @@ func run(args []string) error {
 		return runEngine(args[1:])
 	case "auditor":
 		return runAuditor(args[1:])
+	case "gateway":
+		return runGateway(args[1:])
 	case "ctl":
 		return runCtl(args[1:])
 	case "version", "--version", "-v":
@@ -63,6 +65,8 @@ func run(args []string) error {
 func runStart(args []string) error {
 	fs := flag.NewFlagSet("start", flag.ContinueOnError)
 	httpAddr := fs.String("http-addr", "127.0.0.1:8080", "HTTP listen address")
+	grpcAddr := fs.String("grpc-addr", "127.0.0.1:9443", "gRPC SDK gateway listen address")
+	allowAnon := fs.Bool("gateway-allow-anonymous", true, "Allow unauthenticated SDK calls on the local gateway (disable in production)")
 	dataDir := fs.String("data-dir", "data", "Local data directory (SQLite, JetStream, master key)")
 	dbDriver := fs.String("db-driver", "sqlite", "Database driver (sqlite or postgres)")
 	dsn := fs.String("dsn", "", "Database DSN (defaults to <data-dir>/siroq.db for sqlite)")
@@ -88,8 +92,10 @@ func runStart(args []string) error {
 	defer stop()
 
 	rt, err := app.StartAllInOne(ctx, app.AllInOneConfig{
-		HTTPAddr:      *httpAddr,
-		DataDir:       *dataDir,
+		HTTPAddr:              *httpAddr,
+		GRPCAddr:              *grpcAddr,
+		GatewayAllowAnonymous: allowAnon,
+		DataDir:               *dataDir,
 		DBDriver:      *dbDriver,
 		DBDSN:         *dsn,
 		NATSHost:      *natsHost,
@@ -394,6 +400,9 @@ func runCtl(args []string) error {
 
 	case "dlq":
 		return runDLQCtl(ctx, client, rest[1:])
+
+	case "apikey":
+		return runAPIKeyCtl(ctx, client, rest[1:])
 
 	default:
 		printCtlUsage()
@@ -976,6 +985,100 @@ func splitCSV(raw string) []string {
 	return out
 }
 
+func runGateway(args []string) error {
+	fs := flag.NewFlagSet("gateway", flag.ContinueOnError)
+	grpcAddr := fs.String("grpc-addr", "127.0.0.1:9443", "gRPC SDK gateway listen address")
+	httpAddr := fs.String("http-addr", "127.0.0.1:8081", "HTTP/JSON fallback listen address (empty to disable)")
+	natsURL := fs.String("nats-url", "nats://127.0.0.1:4222", "External NATS server URL")
+	allowAnon := fs.Bool("allow-anonymous", false, "Allow unauthenticated SDK calls (dev only)")
+	tlsCert := fs.String("tls-cert", "", "TLS server certificate PEM path")
+	tlsKey := fs.String("tls-key", "", "TLS server key PEM path")
+	tlsClientCA := fs.String("tls-client-ca", "", "Optional client CA PEM path to enable mTLS")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	rt, err := app.StartGateway(ctx, app.GatewayConfig{
+		GRPCAddr:        *grpcAddr,
+		HTTPAddr:        *httpAddr,
+		NATSURL:         *natsURL,
+		AllowAnonymous:  *allowAnon,
+		TLSCertFile:     *tlsCert,
+		TLSKeyFile:      *tlsKey,
+		TLSClientCAFile: *tlsClientCA,
+		Logger:          logger,
+	})
+	if err != nil {
+		return err
+	}
+
+	<-ctx.Done()
+	shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return rt.Shutdown(shutCtx)
+}
+
+func runAPIKeyCtl(ctx context.Context, client *ctl.Client, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: siroq ctl apikey <create|list|revoke> ...")
+	}
+	switch args[0] {
+	case "create":
+		afs := flag.NewFlagSet("apikey create", flag.ContinueOnError)
+		name := afs.String("name", "", "Key display name")
+		source := afs.String("source", "", "Optional source_app restriction")
+		pub := afs.String("publish", "", "Comma-separated allowed publish destinations (e.g. orders.>)")
+		sub := afs.String("subscribe", "", "Comma-separated allowed subscribe destinations")
+		if err := afs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if strings.TrimSpace(*name) == "" && afs.NArg() == 1 {
+			*name = afs.Arg(0)
+		}
+		res, err := client.CreateSDKKey(ctx, controlplane.CreateSDKKeyParams{
+			Name:             *name,
+			SourceApp:        *source,
+			AllowedPublish:   splitCSV(*pub),
+			AllowedSubscribe: splitCSV(*sub),
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Created SDK API key %q\nAPI Key (save now, shown once): %s\nHash: %s\n", res.Policy.Name, res.APIKey, res.Policy.KeyHash)
+		return nil
+
+	case "list":
+		keys, err := client.ListSDKKeys(ctx)
+		if err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "NAME\tSOURCE\tPUBLISH\tSUBSCRIBE\tHASH")
+		for _, k := range keys {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
+				k.Name, k.SourceApp, strings.Join(k.AllowedPublish, ","), strings.Join(k.AllowedSubscribe, ","), truncateText(k.KeyHash, 16))
+		}
+		return tw.Flush()
+
+	case "revoke":
+		if len(args) != 2 {
+			return errors.New("usage: siroq ctl apikey revoke <key-hash>")
+		}
+		if err := client.RevokeSDKKey(ctx, args[1]); err != nil {
+			return err
+		}
+		fmt.Printf("Revoked SDK API key %s\n", args[1])
+		return nil
+
+	default:
+		return fmt.Errorf("unknown apikey subcommand %q", args[0])
+	}
+}
+
 func printUsage() {
 	fmt.Print(`Siroq — Enterprise Service Bus in Go (powered by GoCamel & NATS JetStream)
 
@@ -983,11 +1086,12 @@ Usage:
   siroq <command> [flags]
 
 Commands:
-  start          Start all-in-one standalone server (embedded NATS + SQLite/Postgres + Control Plane + Auditor + Engine)
-  control-plane  Start Control Plane API connected to an external NATS server
+  start          Start all-in-one standalone server (embedded NATS + SQLite/Postgres + Control Plane + Web UI + Gateway + Auditor + Engine)
+  control-plane  Start Control Plane API & Web Console connected to an external NATS server
   engine         Start stateless GoCamel execution engine connected to NATS
+  gateway        Start standalone gRPC + HTTP fallback SDK Gateway connected to NATS
   auditor        Start standalone JetStream-to-Store audit consumer and retention purger
-  ctl            CLI to manage mediations, rollbacks, config/secrets, audit history, DLQ, and replays
+  ctl            CLI to manage mediations, rollbacks, config/secrets, API keys, audit history, DLQ, and replays
   version        Print version information
 `)
 }

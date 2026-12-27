@@ -3,17 +3,22 @@ package controlplane
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/nats-io/nats.go/jetstream"
 	yamldsl "github.com/tranchida/gocamel/dsl/yaml"
 	"github.com/tranchida/siroq/internal/broker"
 	"github.com/tranchida/siroq/internal/bundle"
 	"github.com/tranchida/siroq/internal/crypto"
 	"github.com/tranchida/siroq/internal/engine"
+	"github.com/tranchida/siroq/internal/gateway"
 	"github.com/tranchida/siroq/internal/replay"
 	"github.com/tranchida/siroq/internal/store"
 )
@@ -614,6 +619,99 @@ func (s *Service) DeployBundleFiles(ctx context.Context, files map[string][]byte
 		return nil, fmt.Errorf("%w: %v", ErrValidation, err)
 	}
 	return s.DeployArchive(ctx, packed.Archive, actor)
+}
+
+// CreateSDKKeyParams configures a new scoped SDK API key.
+type CreateSDKKeyParams struct {
+	Name             string    `json:"name"`
+	SourceApp        string    `json:"sourceApp,omitempty"`
+	AllowedPublish   []string  `json:"allowedPublish,omitempty"`
+	AllowedSubscribe []string  `json:"allowedSubscribe,omitempty"`
+	ExpiresAt        time.Time `json:"expiresAt,omitempty"`
+}
+
+// CreateSDKKeyResult returns the one-time raw API key and its stored policy.
+type CreateSDKKeyResult struct {
+	APIKey string            `json:"apiKey"`
+	Policy gateway.KeyPolicy `json:"policy"`
+}
+
+// CreateSDKKey mints a new srq_... API key, stores its hashed policy in NATS KV
+// so all Gateway nodes pick it up live, and returns the cleartext key once.
+func (s *Service) CreateSDKKey(ctx context.Context, p CreateSDKKeyParams) (*CreateSDKKeyResult, error) {
+	name := strings.TrimSpace(p.Name)
+	if name == "" {
+		return nil, fmt.Errorf("%w: api key name is required", ErrValidation)
+	}
+	rawKey, keyHash, err := gateway.GenerateAPIKey()
+	if err != nil {
+		return nil, err
+	}
+	pol := gateway.KeyPolicy{
+		ID:               uuid.NewString(),
+		Name:             name,
+		KeyHash:          keyHash,
+		SourceApp:        strings.TrimSpace(p.SourceApp),
+		AllowedPublish:   p.AllowedPublish,
+		AllowedSubscribe: p.AllowedSubscribe,
+		Enabled:          true,
+		ExpiresAt:        p.ExpiresAt,
+	}
+	rawJSON, err := json.Marshal(pol)
+	if err != nil {
+		return nil, fmt.Errorf("marshaling sdk key policy: %w", err)
+	}
+	if _, err := s.broker.ConfigKV().Put(ctx, gateway.KVKeyPrefix+keyHash, rawJSON); err != nil {
+		return nil, fmt.Errorf("storing sdk key policy in KV: %w", err)
+	}
+	s.logger.Info("SDK API key created", "name", pol.Name, "sourceApp", pol.SourceApp)
+	return &CreateSDKKeyResult{APIKey: rawKey, Policy: pol}, nil
+}
+
+// ListSDKKeys returns all active SDK API key policies (never cleartext keys).
+func (s *Service) ListSDKKeys(ctx context.Context) ([]gateway.KeyPolicy, error) {
+	keys, err := s.broker.ConfigKV().Keys(ctx)
+	if err != nil {
+		if errors.Is(err, jetstream.ErrNoKeysFound) {
+			return []gateway.KeyPolicy{}, nil
+		}
+		return nil, fmt.Errorf("listing sdk keys: %w", err)
+	}
+	out := []gateway.KeyPolicy{}
+	for _, k := range keys {
+		if !strings.HasPrefix(k, gateway.KVKeyPrefix) {
+			continue
+		}
+		entry, err := s.broker.ConfigKV().Get(ctx, k)
+		if err != nil {
+			continue
+		}
+		var pol gateway.KeyPolicy
+		if json.Unmarshal(entry.Value(), &pol) == nil && pol.KeyHash != "" {
+			out = append(out, pol)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// RevokeSDKKey deletes an SDK API key policy by its hash (propagating live to all gateways).
+func (s *Service) RevokeSDKKey(ctx context.Context, keyHash string) error {
+	keyHash = strings.TrimSpace(keyHash)
+	if keyHash == "" {
+		return fmt.Errorf("%w: key hash is required", ErrValidation)
+	}
+	kvKey := gateway.KVKeyPrefix + keyHash
+	if _, err := s.broker.ConfigKV().Get(ctx, kvKey); err != nil {
+		if errors.Is(err, jetstream.ErrKeyNotFound) {
+			return fmt.Errorf("sdk key %s: %w", keyHash, store.ErrNotFound)
+		}
+		return err
+	}
+	if err := s.broker.ConfigKV().Delete(ctx, kvKey); err != nil {
+		return fmt.Errorf("revoking sdk key %s: %w", keyHash, err)
+	}
+	return nil
 }
 
 func toConfigView(e store.ConfigEntry) ConfigView {

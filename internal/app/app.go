@@ -17,6 +17,7 @@ import (
 	"github.com/tranchida/siroq/internal/controlplane"
 	"github.com/tranchida/siroq/internal/crypto"
 	"github.com/tranchida/siroq/internal/engine"
+	"github.com/tranchida/siroq/internal/gateway"
 	"github.com/tranchida/siroq/internal/store"
 	"github.com/tranchida/siroq/internal/store/postgres"
 	"github.com/tranchida/siroq/internal/store/sqlite"
@@ -24,24 +25,43 @@ import (
 )
 
 // Version is the Siroq runtime version string.
-const Version = "0.3.0-phase3"
+const Version = "0.4.0-phase4"
 
 // AllInOneConfig configures a standalone single-binary Siroq instance.
 type AllInOneConfig struct {
-	HTTPAddr      string
-	DataDir       string
-	DBDriver      string
-	DBDSN         string
-	NATSHost      string
-	NATSPort      int
-	Group         string
-	EngineID      string
-	MasterKey     string
-	AllowExec     bool
-	Disabled      []string
-	AuditMode     audit.PublishMode
-	RetentionDays int
-	Logger        *slog.Logger
+	HTTPAddr              string
+	GRPCAddr              string
+	DataDir               string
+	DBDriver              string
+	DBDSN                 string
+	NATSHost              string
+	NATSPort              int
+	Group                 string
+	EngineID              string
+	MasterKey             string
+	AllowExec             bool
+	Disabled              []string
+	AuditMode             audit.PublishMode
+	RetentionDays         int
+	GatewayAllowAnonymous *bool
+	GatewayStaticKeys     []gateway.KeyPolicy
+	GatewayTLSCert        string
+	GatewayTLSKey         string
+	GatewayTLSClientCA    string
+	Logger                *slog.Logger
+}
+
+// GatewayConfig configures a standalone Siroq SDK Gateway role.
+type GatewayConfig struct {
+	GRPCAddr        string
+	HTTPAddr        string
+	NATSURL         string
+	AllowAnonymous  bool
+	StaticKeys      []gateway.KeyPolicy
+	TLSCertFile     string
+	TLSKeyFile      string
+	TLSClientCAFile string
+	Logger          *slog.Logger
 }
 
 // ControlPlaneConfig configures a standalone Control Plane node connected to external NATS.
@@ -75,12 +95,14 @@ type AuditorConfig struct {
 // Runtime holds a running Siroq instance (used both by the CLI and end-to-end tests).
 type Runtime struct {
 	HTTPAddr string
+	GRPCAddr string
 	NATSURL  string
 
 	broker  *broker.Broker
 	store   store.Store
 	auditor *audit.Auditor
 	engine  *engine.Engine
+	gateway *gateway.Server
 	service *controlplane.Service
 	server  *http.Server
 	logger  *slog.Logger
@@ -98,6 +120,13 @@ func StartAllInOne(ctx context.Context, cfg AllInOneConfig) (*Runtime, error) {
 	}
 	if cfg.HTTPAddr == "" {
 		cfg.HTTPAddr = "127.0.0.1:8080"
+	}
+	if cfg.GRPCAddr == "" {
+		if strings.HasSuffix(cfg.HTTPAddr, ":0") {
+			cfg.GRPCAddr = "127.0.0.1:0"
+		} else {
+			cfg.GRPCAddr = "127.0.0.1:9443"
+		}
 	}
 	if cfg.Group == "" {
 		cfg.Group = "default"
@@ -201,9 +230,43 @@ func StartAllInOne(ctx context.Context, cfg AllInOneConfig) (*Runtime, error) {
 		return nil, fmt.Errorf("starting local engine: %w", err)
 	}
 
-	handler := buildRootHTTPHandler(cpSvc, brk, Version, logger)
+	allowAnon := true
+	if cfg.GatewayAllowAnonymous != nil {
+		allowAnon = *cfg.GatewayAllowAnonymous
+	}
+	gwAuth := gateway.NewAuthenticator(gateway.AuthOptions{
+		AllowAnonymous: allowAnon,
+		AllowMTLS:      cfg.GatewayTLSClientCA != "",
+		StaticPolicies: cfg.GatewayStaticKeys,
+	})
+	gwSrv, err := gateway.NewServer(gateway.Config{
+		Broker:          brk,
+		GRPCAddr:        cfg.GRPCAddr,
+		Authenticator:   gwAuth,
+		TLSCertFile:     cfg.GatewayTLSCert,
+		TLSKeyFile:      cfg.GatewayTLSKey,
+		TLSClientCAFile: cfg.GatewayTLSClientCA,
+		Logger:          logger,
+	})
+	if err != nil {
+		eng.Stop()
+		stopAuditorGracefully(aud)
+		_ = st.Close()
+		brk.Close()
+		return nil, fmt.Errorf("creating gateway server: %w", err)
+	}
+	if err := gwSrv.Start(ctx); err != nil {
+		eng.Stop()
+		stopAuditorGracefully(aud)
+		_ = st.Close()
+		brk.Close()
+		return nil, fmt.Errorf("starting gateway server: %w", err)
+	}
+
+	handler := buildRootHTTPHandler(cpSvc, brk, gwSrv, Version, logger)
 	ln, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
+		gwSrv.Stop()
 		eng.Stop()
 		stopAuditorGracefully(aud)
 		_ = st.Close()
@@ -227,11 +290,13 @@ func StartAllInOne(ctx context.Context, cfg AllInOneConfig) (*Runtime, error) {
 
 	rt := &Runtime{
 		HTTPAddr: ln.Addr().String(),
+		GRPCAddr: gwSrv.Addr(),
 		NATSURL:  brk.ClientURL(),
 		broker:   brk,
 		store:    st,
 		auditor:  aud,
 		engine:   eng,
+		gateway:  gwSrv,
 		service:  cpSvc,
 		server:   srv,
 		logger:   logger,
@@ -239,6 +304,7 @@ func StartAllInOne(ctx context.Context, cfg AllInOneConfig) (*Runtime, error) {
 
 	logger.Info("siroq all-in-one ready",
 		"http", "http://"+rt.HTTPAddr,
+		"grpc", rt.GRPCAddr,
 		"nats", rt.NATSURL,
 		"group", cfg.Group,
 		"dbDriver", driver,
@@ -250,13 +316,19 @@ func StartAllInOne(ctx context.Context, cfg AllInOneConfig) (*Runtime, error) {
 // Engine returns the embedded engine instance (nil in control-plane-only mode).
 func (r *Runtime) Engine() *engine.Engine { return r.engine }
 
-// Shutdown gracefully stops HTTP, Engine, Auditor, Store, and Broker.
+// Gateway returns the embedded gRPC gateway server (nil when not running gateway role).
+func (r *Runtime) Gateway() *gateway.Server { return r.gateway }
+
+// Shutdown gracefully stops HTTP, Gateway, Engine, Auditor, Store, and Broker.
 func (r *Runtime) Shutdown(ctx context.Context) error {
 	var errs []error
 	if r.server != nil {
 		if err := r.server.Shutdown(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("shutting down HTTP server: %w", err))
 		}
+	}
+	if r.gateway != nil {
+		r.gateway.Stop()
 	}
 	if r.engine != nil {
 		r.engine.Stop()
@@ -358,7 +430,7 @@ func StartControlPlane(ctx context.Context, cfg ControlPlaneConfig) (*Runtime, e
 		return nil, err
 	}
 	srv := &http.Server{
-		Handler:           buildRootHTTPHandler(svc, brk, Version, logger),
+		Handler:           buildRootHTTPHandler(svc, brk, nil, Version, logger),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -495,6 +567,7 @@ func StartEngine(
 func buildRootHTTPHandler(
 	svc *controlplane.Service,
 	brk *broker.Broker,
+	gw *gateway.Server,
 	version string,
 	logger *slog.Logger,
 ) http.Handler {
@@ -504,8 +577,97 @@ func buildRootHTTPHandler(
 	root := http.NewServeMux()
 	root.Handle("/api/", api)
 	root.Handle("/healthz", api)
+	if gw != nil {
+		root.Handle("/gateway/", gateway.NewHTTPHandler(gw))
+	}
 	root.Handle("/", console)
 	return root
+}
+
+// StartGateway runs a standalone Siroq gRPC + HTTP fallback SDK Gateway connected to external NATS.
+func StartGateway(ctx context.Context, cfg GatewayConfig) (*Runtime, error) {
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if cfg.GRPCAddr == "" {
+		cfg.GRPCAddr = "127.0.0.1:9443"
+	}
+
+	brk, err := broker.Open(ctx, broker.Options{
+		Embedded: false,
+		URL:      cfg.NATSURL,
+		Logger:   logger,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	gwAuth := gateway.NewAuthenticator(gateway.AuthOptions{
+		AllowAnonymous: cfg.AllowAnonymous,
+		AllowMTLS:      cfg.TLSClientCAFile != "",
+		StaticPolicies: cfg.StaticKeys,
+	})
+	gwSrv, err := gateway.NewServer(gateway.Config{
+		Broker:          brk,
+		GRPCAddr:        cfg.GRPCAddr,
+		Authenticator:   gwAuth,
+		TLSCertFile:     cfg.TLSCertFile,
+		TLSKeyFile:      cfg.TLSKeyFile,
+		TLSClientCAFile: cfg.TLSClientCAFile,
+		Logger:          logger,
+	})
+	if err != nil {
+		brk.Close()
+		return nil, err
+	}
+	if err := gwSrv.Start(ctx); err != nil {
+		brk.Close()
+		return nil, err
+	}
+
+	var (
+		httpSrv  *http.Server
+		httpAddr string
+	)
+	if cfg.HTTPAddr != "" {
+		ln, err := net.Listen("tcp", cfg.HTTPAddr)
+		if err != nil {
+			gwSrv.Stop()
+			brk.Close()
+			return nil, fmt.Errorf("gateway HTTP listening on %s: %w", cfg.HTTPAddr, err)
+		}
+		httpAddr = ln.Addr().String()
+		mux := http.NewServeMux()
+		mux.Handle("/gateway/", gateway.NewHTTPHandler(gwSrv))
+		mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		})
+		httpSrv = &http.Server{
+			Handler:           mux,
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+		}
+		go func() {
+			if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Error("gateway HTTP server exited unexpectedly", "error", err)
+			}
+		}()
+	}
+
+	logger.Info("siroq gateway ready", "grpc", gwSrv.Addr(), "http", httpAddr, "nats", brk.ClientURL(), "version", Version)
+	return &Runtime{
+		HTTPAddr: httpAddr,
+		GRPCAddr: gwSrv.Addr(),
+		NATSURL:  brk.ClientURL(),
+		broker:   brk,
+		gateway:  gwSrv,
+		server:   httpSrv,
+		logger:   logger,
+	}, nil
 }
 
 func normalizeDBDriver(dbDriver string) string {
