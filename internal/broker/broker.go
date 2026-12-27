@@ -32,6 +32,8 @@ type Options struct {
 	URL string
 	// Token is an optional NATS authentication token.
 	Token string
+	// LockTTL overrides the TTL of the siroq_locks KV bucket (default 15s).
+	LockTTL time.Duration
 	// Logger receives operational logs.
 	Logger *slog.Logger
 }
@@ -101,7 +103,7 @@ func Open(ctx context.Context, opts Options) (*Broker, error) {
 	}
 	b.js = js
 
-	if err := b.ensureTopology(ctx); err != nil {
+	if err := b.ensureTopology(ctx, opts.LockTTL); err != nil {
 		b.Close()
 		return nil, fmt.Errorf("ensuring JetStream topology: %w", err)
 	}
@@ -152,7 +154,7 @@ func startEmbeddedServer(opts Options) (*natsserver.Server, error) {
 	return srv, nil
 }
 
-func (b *Broker) ensureTopology(ctx context.Context) error {
+func (b *Broker) ensureTopology(ctx context.Context, lockTTL time.Duration) error {
 	streams := []jetstream.StreamConfig{
 		{
 			Name:      StreamMessages,
@@ -219,10 +221,13 @@ func (b *Broker) ensureTopology(ctx context.Context) error {
 		return fmt.Errorf("provisioning KV %s: %w", KVEngines, err)
 	}
 
+	if lockTTL <= 0 {
+		lockTTL = 15 * time.Second
+	}
 	if b.locks, err = b.js.CreateOrUpdateKeyValue(ctx, jetstream.KeyValueConfig{
 		Bucket:      KVLocks,
 		Description: "Distributed leases for singleton routes",
-		TTL:         15 * time.Second,
+		TTL:         lockTTL,
 		Storage:     jetstream.FileStorage,
 	}); err != nil {
 		return fmt.Errorf("provisioning KV %s: %w", KVLocks, err)

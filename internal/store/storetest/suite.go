@@ -594,4 +594,69 @@ func RunStoreSuite(t *testing.T, newStore func(t *testing.T) store.Store) {
 			t.Fatalf("clamped query = %+v, want 1", clamped)
 		}
 	})
+
+	t.Run("UsersAndAlerting", func(t *testing.T) {
+		ctx := context.Background()
+		st := newStore(t)
+
+		u, err := st.UpsertUser(ctx, store.User{
+			Username:     "alice",
+			Email:        "alice@siroq.local",
+			PasswordHash: "$argon2id$dummy",
+			Role:         "Operator",
+			OIDCSubject:  "sub-alice",
+			Enabled:      true,
+		})
+		if err != nil {
+			t.Fatalf("UpsertUser() error = %v", err)
+		}
+		if u.Username != "alice" || u.Role != "Operator" {
+			t.Fatalf("unexpected user: %+v", u)
+		}
+		byOIDC, err := st.GetUserByOIDCSubject(ctx, "sub-alice")
+		if err != nil || byOIDC.Username != "alice" {
+			t.Fatalf("GetUserByOIDCSubject() = %+v, err=%v", byOIDC, err)
+		}
+		users, err := st.ListUsers(ctx)
+		if err != nil || len(users) != 1 {
+			t.Fatalf("ListUsers() = %+v, err=%v", users, err)
+		}
+		if err := st.DeleteUser(ctx, "alice"); err != nil {
+			t.Fatalf("DeleteUser() error = %v", err)
+		}
+		if _, err := st.GetUserByUsername(ctx, "alice"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("expected ErrNotFound after delete, got %v", err)
+		}
+
+		rule, err := st.UpsertAlertRule(ctx, store.AlertRule{
+			Name:          "dlq-high",
+			ConditionType: "dlq_depth",
+			ThresholdJSON: `{"threshold":10}`,
+			ChannelsJSON:  `[{"type":"webhook","url":"http://example.local/hook"}]`,
+			Enabled:       true,
+			CooldownSec:   60,
+		})
+		if err != nil {
+			t.Fatalf("UpsertAlertRule() error = %v", err)
+		}
+		rules, err := st.ListAlertRules(ctx)
+		if err != nil || len(rules) != 1 || rules[0].ID != rule.ID {
+			t.Fatalf("ListAlertRules() = %+v, err=%v", rules, err)
+		}
+		if _, err := st.InsertAlertEvent(ctx, store.AlertEvent{
+			RuleID:      rule.ID,
+			Severity:    "critical",
+			Summary:     "DLQ depth exceeded 10",
+			PayloadJSON: `{"depth":15}`,
+		}); err != nil {
+			t.Fatalf("InsertAlertEvent() error = %v", err)
+		}
+		events, err := st.ListAlertEvents(ctx, 10)
+		if err != nil || len(events) != 1 || events[0].RuleID != rule.ID {
+			t.Fatalf("ListAlertEvents() = %+v, err=%v", events, err)
+		}
+		if err := st.DeleteAlertRule(ctx, rule.ID); err != nil {
+			t.Fatalf("DeleteAlertRule() error = %v", err)
+		}
+	})
 }

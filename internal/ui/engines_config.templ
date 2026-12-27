@@ -67,7 +67,14 @@ templ EnginesFleetPartial(engines []broker.EngineStatus) {
 												</a>
 											</td>
 											<td class="px-3 py-2.5 font-mono text-[#12171D]">{ m.Version }</td>
-											<td class="px-3 py-2.5">@StatusBadge(m.State)</td>
+											<td class="px-3 py-2.5">
+												<div class="inline-flex items-center gap-1.5">
+													@StatusBadge(m.State)
+													if m.Role == "LEADER" || m.Role == "STANDBY" {
+														<span class="px-1.5 py-0.5 rounded bg-[#EFF2F5] font-mono text-[11px] text-[#576371]">{ m.Role }</span>
+													}
+												</div>
+											</td>
 											<td class="px-3 py-2.5 font-mono text-[#576371]">
 												for _, rID := range m.Routes {
 													<span class="inline-block mr-1.5 mb-0.5 px-1.5 py-0.5 rounded bg-[#F6F7F9] border border-[#DCE1E7] text-[11px]">{ rID }</span>

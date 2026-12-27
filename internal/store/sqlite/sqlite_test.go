@@ -132,8 +132,8 @@ func TestSQLiteMigrationsOrderedAndReopenIdempotent(t *testing.T) {
 	if err := st.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatalf("querying schema_migrations: %v", err)
 	}
-	if count != 2 {
-		t.Fatalf("schema_migrations count = %d, want 2", count)
+	if count != 3 {
+		t.Fatalf("schema_migrations count = %d, want 3", count)
 	}
 	_ = st.Close()
 
@@ -146,7 +146,7 @@ func TestSQLiteMigrationsOrderedAndReopenIdempotent(t *testing.T) {
 	if err := st2.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatalf("querying schema_migrations after reopen: %v", err)
 	}
-	if count != 2 {
-		t.Fatalf("schema_migrations count after reopen = %d, want 2", count)
+	if count != 3 {
+		t.Fatalf("schema_migrations count after reopen = %d, want 3", count)
 	}
 }

@@ -64,7 +64,8 @@ type MediationState struct {
 	Name      string    `json:"name"`
 	Version   string    `json:"version"`
 	Checksum  string    `json:"checksum"`
-	State     string    `json:"state"` // RUNNING | STOPPED | FAILED
+	State     string    `json:"state"` // RUNNING | STANDBY | STOPPED | FAILED
+	Role      string    `json:"role,omitempty"` // ACTIVE | LEADER | STANDBY
 	Routes    []string  `json:"routes"`
 	LastError string    `json:"lastError,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`

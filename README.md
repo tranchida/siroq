@@ -64,6 +64,23 @@ make build
   - Java 21+: `sdk/java` (`io.siroq:siroq-client`, records + `@SiroqListener`)
 - **Run full 5-language CTK & cross-language E2E**: `./scripts/run-ctk.sh` (or `make ctk`).
 
+## Phase 5: Security (RBAC / OIDC), HA Leader Election, Observability & Alerting
+
+- **Auth & 3-Role RBAC (`Admin` / `Operator` / `Viewer`)**:
+  - Enable with `--auth-enabled` (or `SIROQ_AUTH_ENABLED=true`) and bootstrap an admin with `--admin-password` / `SIROQ_ADMIN_PASSWORD` (Argon2id hashing, HS256 JWT + `HttpOnly` cookies + CSRF protection, optional OIDC/SSO via `SIROQ_OIDC_ISSUER_URL` with group→role mapping).
+  - Manage sessions and users via CLI: `siroq ctl login --username admin --password ...`, `siroq ctl users create|list|delete`, or via the embedded Web Console `/ui/login`.
+- **Distributed HA & Singleton Leader Election**:
+  - Polling / singleton mediations (`singleton: true` or `timer`, `cron`, `file`, `ftp`, `sftp`, `smb`, `mail`, `imap`, `pop3`, `sql`) coordinate via NATS KV `siroq_locks` with lease renewal and automatic failover (`LEADER` / `STANDBY` visible in `siroq ctl status` and Web UI).
+- **Observability (Prometheus, OpenTelemetry, `slog`)**:
+  - Prometheus `/metrics` exposed on `start`, `control-plane`, `gateway`, and optionally on `engine` / `auditor` via `--metrics-addr :9091` (`siroq_route_exchanges_total`, `siroq_route_duration_seconds`, `siroq_gateway_messages_total`, `siroq_audit_queue_depth`, `siroq_dlq_messages`, `siroq_engine_singleton_leader` + `gocamel` metrics).
+  - OpenTelemetry OTLP/HTTP export via `--otlp-endpoint` / `OTEL_EXPORTER_OTLP_ENDPOINT` (with W3C `traceparent` propagation) and structured JSON logging via `--json-logs`.
+- **Native Alerting Engine**:
+  - Evaluates `dlq_depth`, `engine_offline`, `mediation_failed`, and `error_rate` rules with per-rule cooldown deduplication and dispatches to **Webhook**, **SMTP Mail**, **Telegram**, and **Webex** (`siroq ctl alerts rules|events|add-rule|delete-rule`).
+- **Production Packaging (`deploy/`)**:
+  - Distroless non-root image: `deploy/Containerfile`
+  - Distributed 5-role stack (NATS JetStream + PostgreSQL 17 + Control Plane + 2 Engines + Gateway + Auditor): `docker compose -f deploy/docker-compose.yml up -d`
+  - Kubernetes Kustomize manifests + Prometheus `ServiceMonitor`: `deploy/k8s/`
+
 ## Development
 
 ```bash

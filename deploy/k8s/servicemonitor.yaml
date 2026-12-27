@@ -1,0 +1,18 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: siroq-cluster
+  namespace: siroq
+  labels:
+    app.kubernetes.io/part-of: siroq
+spec:
+  selector:
+    matchLabels:
+      siroq.io/metrics: "true"
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+    - port: metrics
+      path: /metrics
+      interval: 15s

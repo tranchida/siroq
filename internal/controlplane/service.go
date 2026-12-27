@@ -14,6 +14,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
 	yamldsl "github.com/tranchida/gocamel/dsl/yaml"
+	"github.com/tranchida/siroq/internal/alerting"
+	"github.com/tranchida/siroq/internal/auth"
 	"github.com/tranchida/siroq/internal/broker"
 	"github.com/tranchida/siroq/internal/bundle"
 	"github.com/tranchida/siroq/internal/crypto"
@@ -33,6 +35,7 @@ type Service struct {
 	seal   *crypto.Seal
 	policy engine.ComponentPolicy
 	replay *replay.Service
+	auth   *auth.Manager
 	logger *slog.Logger
 }
 
@@ -43,6 +46,7 @@ type Config struct {
 	Seal   *crypto.Seal
 	Policy engine.ComponentPolicy
 	Replay *replay.Service
+	Auth   *auth.Manager
 	Logger *slog.Logger
 }
 
@@ -75,9 +79,13 @@ func NewService(cfg Config) (*Service, error) {
 		seal:   cfg.Seal,
 		policy: cfg.Policy,
 		replay: replaySvc,
+		auth:   cfg.Auth,
 		logger: logger.With("component", "controlplane"),
 	}, nil
 }
+
+// Auth returns the configured auth Manager (nil when authentication is not wired).
+func (s *Service) Auth() *auth.Manager { return s.auth }
 
 // DeployResult is returned after deploying a mediation archive.
 type DeployResult struct {
@@ -712,6 +720,152 @@ func (s *Service) RevokeSDKKey(ctx context.Context, keyHash string) error {
 		return fmt.Errorf("revoking sdk key %s: %w", keyHash, err)
 	}
 	return nil
+}
+
+// CreateUserParams configures a new local or OIDC-provisioned Siroq user.
+type CreateUserParams struct {
+	Username    string `json:"username"`
+	Email       string `json:"email,omitempty"`
+	Password    string `json:"password,omitempty"`
+	Role        string `json:"role"`
+	OIDCSubject string `json:"oidcSubject,omitempty"`
+	Enabled     *bool  `json:"enabled,omitempty"`
+}
+
+// UserView is the API-safe representation of a Siroq user (never exposes PasswordHash).
+type UserView struct {
+	ID          string    `json:"id"`
+	Username    string    `json:"username"`
+	Email       string    `json:"email"`
+	Role        string    `json:"role"`
+	OIDCSubject string    `json:"oidcSubject,omitempty"`
+	Enabled     bool      `json:"enabled"`
+	CreatedAt   time.Time `json:"createdAt"`
+}
+
+func toUserView(u store.User) UserView {
+	return UserView{
+		ID:          u.ID,
+		Username:    u.Username,
+		Email:       u.Email,
+		Role:        u.Role,
+		OIDCSubject: u.OIDCSubject,
+		Enabled:     u.Enabled,
+		CreatedAt:   u.CreatedAt,
+	}
+}
+
+// CreateUser creates or updates a Siroq user with Argon2id password hashing and validated RBAC role.
+func (s *Service) CreateUser(ctx context.Context, p CreateUserParams) (*UserView, error) {
+	username := strings.TrimSpace(p.Username)
+	if username == "" {
+		return nil, fmt.Errorf("%w: username is required", ErrValidation)
+	}
+	role, err := auth.NormalizeRole(p.Role)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	var passwordHash string
+	if p.Password != "" {
+		hash, err := auth.HashPassword(p.Password)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrValidation, err)
+		}
+		passwordHash = hash
+	} else if existing, err := s.store.GetUserByUsername(ctx, username); err == nil {
+		passwordHash = existing.PasswordHash
+	} else if strings.TrimSpace(p.OIDCSubject) == "" {
+		return nil, fmt.Errorf("%w: password is required for local users", ErrValidation)
+	}
+
+	enabled := true
+	if p.Enabled != nil {
+		enabled = *p.Enabled
+	}
+
+	saved, err := s.store.UpsertUser(ctx, store.User{
+		Username:     username,
+		Email:        strings.TrimSpace(p.Email),
+		PasswordHash: passwordHash,
+		Role:         string(role),
+		OIDCSubject:  strings.TrimSpace(p.OIDCSubject),
+		Enabled:      enabled,
+	})
+	if err != nil {
+		return nil, err
+	}
+	v := toUserView(*saved)
+	return &v, nil
+}
+
+// ListUsers returns all Siroq users (without password hashes).
+func (s *Service) ListUsers(ctx context.Context) ([]UserView, error) {
+	users, err := s.store.ListUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]UserView, 0, len(users))
+	for _, u := range users {
+		out = append(out, toUserView(u))
+	}
+	return out, nil
+}
+
+// DeleteUser removes a Siroq user by username.
+func (s *Service) DeleteUser(ctx context.Context, username string) error {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return fmt.Errorf("%w: username is required", ErrValidation)
+	}
+	return s.store.DeleteUser(ctx, username)
+}
+
+// UpsertAlertRule validates and persists a native alerting rule.
+func (s *Service) UpsertAlertRule(ctx context.Context, rule store.AlertRule) (*store.AlertRule, error) {
+	rule.Name = strings.TrimSpace(rule.Name)
+	if rule.Name == "" {
+		return nil, fmt.Errorf("%w: alert rule name is required", ErrValidation)
+	}
+	switch strings.TrimSpace(rule.ConditionType) {
+	case alerting.ConditionDLQDepth, alerting.ConditionEngineOffline, alerting.ConditionMediationFailed, alerting.ConditionErrorRate:
+	default:
+		return nil, fmt.Errorf("%w: unsupported conditionType %q", ErrValidation, rule.ConditionType)
+	}
+	if strings.TrimSpace(rule.ID) == "" {
+		rule.ID = uuid.NewString()
+	}
+	if rule.CooldownSec < 0 {
+		return nil, fmt.Errorf("%w: cooldownSec must be >= 0", ErrValidation)
+	}
+	if rule.ThresholdJSON == "" {
+		rule.ThresholdJSON = "{}"
+	}
+	if rule.ChannelsJSON == "" {
+		rule.ChannelsJSON = "[]"
+	}
+	return s.store.UpsertAlertRule(ctx, rule)
+}
+
+// ListAlertRules returns all configured alerting rules.
+func (s *Service) ListAlertRules(ctx context.Context) ([]store.AlertRule, error) {
+	return s.store.ListAlertRules(ctx)
+}
+
+// DeleteAlertRule removes an alerting rule by ID.
+func (s *Service) DeleteAlertRule(ctx context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("%w: alert rule id is required", ErrValidation)
+	}
+	return s.store.DeleteAlertRule(ctx, id)
+}
+
+// ListAlertEvents returns recent triggered alert events.
+func (s *Service) ListAlertEvents(ctx context.Context, limit int) ([]store.AlertEvent, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	return s.store.ListAlertEvents(ctx, limit)
 }
 
 func toConfigView(e store.ConfigEntry) ConfigView {

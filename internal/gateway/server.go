@@ -19,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	siroqv1 "github.com/tranchida/siroq/gen/siroq/v1"
 	"github.com/tranchida/siroq/internal/broker"
+	"github.com/tranchida/siroq/internal/observability"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -36,6 +37,7 @@ type Config struct {
 	TLSCertFile         string
 	TLSKeyFile          string
 	TLSClientCAFile     string
+	Metrics             *observability.Metrics
 	Logger              *slog.Logger
 }
 
@@ -361,6 +363,7 @@ func (s *Server) Subscribe(stream siroqv1.GatewayService_SubscribeServer) error 
 			sendMu.Unlock()
 
 			if sendErr != nil {
+				s.cfg.Metrics.RecordGatewayMessage("Subscribe", dest, "error")
 				inflightMu.Lock()
 				if _, stillThere := inflight[deliveryID]; stillThere {
 					delete(inflight, deliveryID)
@@ -370,6 +373,7 @@ func (s *Server) Subscribe(stream siroqv1.GatewayService_SubscribeServer) error 
 				cancel()
 				return sendErr
 			}
+			s.cfg.Metrics.RecordGatewayMessage("Subscribe", dest, "ok")
 		}
 	}
 
@@ -437,8 +441,10 @@ func (s *Server) publishEnvelope(ctx context.Context, principal *Principal, env 
 
 	ack, err := s.broker.JetStream().PublishMsg(ctx, msg, pubOpts...)
 	if err != nil {
+		s.cfg.Metrics.RecordGatewayMessage("Publish", dest, "error")
 		return nil, status.Errorf(codes.Internal, "publishing to JetStream %s: %v", msg.Subject, err)
 	}
+	s.cfg.Metrics.RecordGatewayMessage("Publish", dest, "ok")
 
 	return &siroqv1.PublishAck{
 		MessageId: env.MessageId,
@@ -478,6 +484,7 @@ func (s *Server) requestEnvelope(ctx context.Context, principal *Principal, env 
 
 	respMsg, err := s.broker.Conn().RequestMsgWithContext(reqCtx, msg)
 	if err != nil {
+		s.cfg.Metrics.RecordGatewayMessage("Request", dest, "error")
 		if errors.Is(err, nats.ErrNoResponders) {
 			return nil, status.Errorf(codes.Unavailable, "no responder listening on destination %q", dest)
 		}
@@ -486,6 +493,7 @@ func (s *Server) requestEnvelope(ctx context.Context, principal *Principal, env 
 		}
 		return nil, status.Errorf(codes.Internal, "request to %s failed: %v", dest, err)
 	}
+	s.cfg.Metrics.RecordGatewayMessage("Request", dest, "ok")
 
 	replyEnv := NATSMessageToEnvelope(dest, respMsg.Header, respMsg.Data)
 	if replyEnv.MessageId == "" {

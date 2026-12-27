@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/tranchida/siroq/internal/auth"
 	"github.com/tranchida/siroq/internal/broker"
 	"github.com/tranchida/siroq/internal/bundle"
 	"github.com/tranchida/siroq/internal/controlplane"
@@ -90,6 +91,11 @@ func NewHandler(svc *controlplane.Service, brk *broker.Broker, version string, l
 		http.Redirect(w, r, "/ui/", http.StatusFound)
 	})
 
+	// Authentication (Local + OIDC login/logout)
+	h.mux.HandleFunc("GET /ui/login", h.handleLoginPage)
+	h.mux.HandleFunc("POST /ui/login", h.handleLoginSubmit)
+	h.mux.HandleFunc("POST /ui/logout", h.handleLogout)
+
 	// Dashboard & Real-time SSE
 	h.mux.HandleFunc("GET /ui/{$}", h.handleDashboard)
 	h.mux.HandleFunc("GET /ui/events/stream", h.handleEventsStream)
@@ -162,6 +168,39 @@ func (h *Handler) pageMeta(title, activeNav string) PageMeta {
 		ActiveNav: activeNav,
 		Version:   h.version,
 	}
+}
+
+func (h *Handler) handleLoginPage(w http.ResponseWriter, r *http.Request) {
+	mgr := h.svc.Auth()
+	if mgr == nil || !mgr.Enabled() {
+		http.Redirect(w, r, "/ui/", http.StatusFound)
+		return
+	}
+	h.render(w, r, http.StatusOK, LoginPage(h.version, "", mgr.OIDC() != nil))
+}
+
+func (h *Handler) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
+	mgr := h.svc.Auth()
+	if mgr == nil || !mgr.Enabled() {
+		http.Redirect(w, r, "/ui/", http.StatusFound)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		h.render(w, r, http.StatusBadRequest, LoginPage(h.version, "Formulaire invalide.", mgr.OIDC() != nil))
+		return
+	}
+	token, csrf, _, err := mgr.AuthenticateLocal(r.Context(), r.FormValue("username"), r.FormValue("password"))
+	if err != nil {
+		h.render(w, r, http.StatusUnauthorized, LoginPage(h.version, "Identifiant ou mot de passe incorrect.", mgr.OIDC() != nil))
+		return
+	}
+	mgr.SetSessionCookies(w, token, csrf)
+	http.Redirect(w, r, "/ui/", http.StatusFound)
+}
+
+func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
+	auth.ClearSessionCookies(w)
+	http.Redirect(w, r, "/ui/login", http.StatusFound)
 }
 
 // --- Dashboard ---

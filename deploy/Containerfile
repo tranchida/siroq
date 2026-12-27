@@ -1,0 +1,41 @@
+# syntax=docker/dockerfile:1.7
+# Multi-stage production Containerfile for Siroq ESB (distroless, non-root, zero Node.js).
+#
+# Build from the repository root:
+#   docker build -f deploy/Containerfile -t siroq:1.0.0-phase5 .
+#
+# When developing against a local ../gocamel checkout (replace directive in go.mod):
+#   docker build -f deploy/Containerfile --build-context gocamel=../gocamel -t siroq:1.0.0-phase5 .
+
+ARG GO_IMAGE=golang:1.25-alpine
+
+FROM ${GO_IMAGE} AS builder
+ENV GOTOOLCHAIN=auto \
+    CGO_ENABLED=0
+
+WORKDIR /src/siroq
+
+# Optional local gocamel sibling directory when built with --build-context gocamel=../gocamel
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download || true
+
+COPY . .
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go build -trimpath -ldflags="-s -w" -o /out/siroq ./cmd/siroq
+
+FROM gcr.io/distroless/static-debian12:nonroot
+
+LABEL org.opencontainers.image.title="siroq" \
+      org.opencontainers.image.description="Siroq Enterprise Service Bus in Go (GoCamel + NATS JetStream)" \
+      org.opencontainers.image.version="1.0.0-phase5"
+
+COPY --from=builder /out/siroq /usr/local/bin/siroq
+
+USER nonroot:nonroot
+
+EXPOSE 8080 8081 9443 9091
+
+ENTRYPOINT ["/usr/local/bin/siroq"]
+CMD ["start", "--http-addr=0.0.0.0:8080", "--grpc-addr=0.0.0.0:9443", "--nats-host=0.0.0.0", "--json-logs=true"]

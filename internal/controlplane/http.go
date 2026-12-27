@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tranchida/siroq/internal/auth"
 	"github.com/tranchida/siroq/internal/broker"
 	"github.com/tranchida/siroq/internal/bundle"
 	"github.com/tranchida/siroq/internal/replay"
@@ -72,6 +73,21 @@ func NewHTTPHandler(svc *Service, version string, logger *slog.Logger) *HTTPHand
 	h.mux.HandleFunc("GET /healthz", h.handleHealth)
 	h.mux.HandleFunc("GET /api/v1/status", h.handleStatus)
 	h.mux.HandleFunc("GET /api/v1/engines", h.handleListEngines)
+
+	h.mux.HandleFunc("POST /api/v1/auth/login", h.handleAuthLogin)
+	h.mux.HandleFunc("POST /api/v1/auth/logout", h.handleAuthLogout)
+	h.mux.HandleFunc("GET /api/v1/auth/me", h.handleAuthMe)
+	h.mux.HandleFunc("GET /auth/oidc/login", h.handleOIDCLogin)
+	h.mux.HandleFunc("GET /auth/oidc/callback", h.handleOIDCCallback)
+
+	h.mux.HandleFunc("GET /api/v1/users", h.handleListUsers)
+	h.mux.HandleFunc("POST /api/v1/users", h.handleCreateUser)
+	h.mux.HandleFunc("DELETE /api/v1/users/{username}", h.handleDeleteUser)
+
+	h.mux.HandleFunc("GET /api/v1/alerts/rules", h.handleListAlertRules)
+	h.mux.HandleFunc("POST /api/v1/alerts/rules", h.handleUpsertAlertRule)
+	h.mux.HandleFunc("DELETE /api/v1/alerts/rules/{id}", h.handleDeleteAlertRule)
+	h.mux.HandleFunc("GET /api/v1/alerts/events", h.handleListAlertEvents)
 
 	h.mux.HandleFunc("GET /api/v1/mediations", h.handleListMediations)
 	h.mux.HandleFunc("POST /api/v1/mediations/deploy", h.handleDeployMediation)
@@ -152,7 +168,8 @@ func (h *HTTPHandler) handleDeployMediation(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	res, err := h.svc.DeployArchive(r.Context(), archive, "cli")
+	actor := actorFromRequest(r, "cli")
+	res, err := h.svc.DeployArchive(r.Context(), archive, actor)
 	if err != nil {
 		h.writeError(w, err)
 		return
@@ -275,7 +292,8 @@ func (h *HTTPHandler) handleSetConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	view, err := h.svc.SetConfig(r.Context(), req.Scope, req.Key, req.Value, req.IsSecret, req.Description, "cli")
+	actor := actorFromRequest(r, "cli")
+	view, err := h.svc.SetConfig(r.Context(), req.Scope, req.Key, req.Value, req.IsSecret, req.Description, actor)
 	if err != nil {
 		h.writeError(w, err)
 		return
@@ -554,6 +572,192 @@ func (h *HTTPHandler) handlePurgeDLQ(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *HTTPHandler) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
+	mgr := h.svc.Auth()
+	if mgr == nil || !mgr.Enabled() {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"enabled": false,
+			"user":    map[string]string{"username": "local-admin", "role": string(auth.RoleAdmin)},
+		})
+		return
+	}
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	token, csrf, user, err := mgr.AuthenticateLocal(r.Context(), req.Username, req.Password)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid username or password"})
+		return
+	}
+	mgr.SetSessionCookies(w, token, csrf)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token": token,
+		"csrf":  csrf,
+		"user":  toUserView(*user),
+	})
+}
+
+func (h *HTTPHandler) handleAuthLogout(w http.ResponseWriter, _ *http.Request) {
+	auth.ClearSessionCookies(w)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *HTTPHandler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
+	claims := auth.ClaimsFromContext(r.Context())
+	if claims == nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not authenticated"})
+		return
+	}
+	writeJSON(w, http.StatusOK, claims)
+}
+
+func (h *HTTPHandler) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
+	mgr := h.svc.Auth()
+	if mgr == nil || mgr.OIDC() == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "OIDC SSO is not configured"})
+		return
+	}
+	authURL, _, err := mgr.OIDC().AuthCodeURL(r.Context())
+	if err != nil {
+		h.logger.Error("OIDC AuthCodeURL failed", "error", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "OIDC provider unavailable"})
+		return
+	}
+	http.Redirect(w, r, authURL, http.StatusFound)
+}
+
+func (h *HTTPHandler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
+	mgr := h.svc.Auth()
+	if mgr == nil || mgr.OIDC() == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "OIDC SSO is not configured"})
+		return
+	}
+	state := r.URL.Query().Get("state")
+	code := r.URL.Query().Get("code")
+	if state == "" || code == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing OIDC state or code"})
+		return
+	}
+	ident, err := mgr.OIDC().Exchange(r.Context(), state, code)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+		return
+	}
+	enabled := true
+	userView, err := h.svc.CreateUser(r.Context(), CreateUserParams{
+		Username:    ident.Username,
+		Email:       ident.Email,
+		Role:        string(ident.Role),
+		OIDCSubject: ident.Subject,
+		Enabled:     &enabled,
+	})
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	token, csrf, err := mgr.IssueToken(userView.ID, userView.Username, ident.Role)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	mgr.SetSessionCookies(w, token, csrf)
+	http.Redirect(w, r, "/ui/", http.StatusFound)
+}
+
+func (h *HTTPHandler) handleListUsers(w http.ResponseWriter, r *http.Request) {
+	users, err := h.svc.ListUsers(r.Context())
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"users": users})
+}
+
+func (h *HTTPHandler) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	var req CreateUserParams
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	user, err := h.svc.CreateUser(r.Context(), req)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, user)
+}
+
+func (h *HTTPHandler) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+	if err := h.svc.DeleteUser(r.Context(), username); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *HTTPHandler) handleListAlertRules(w http.ResponseWriter, r *http.Request) {
+	rules, err := h.svc.ListAlertRules(r.Context())
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rules": rules})
+}
+
+func (h *HTTPHandler) handleUpsertAlertRule(w http.ResponseWriter, r *http.Request) {
+	var req store.AlertRule
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	saved, err := h.svc.UpsertAlertRule(r.Context(), req)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, saved)
+}
+
+func (h *HTTPHandler) handleDeleteAlertRule(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := h.svc.DeleteAlertRule(r.Context(), id); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *HTTPHandler) handleListAlertEvents(w http.ResponseWriter, r *http.Request) {
+	limit := 50
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid 'limit' parameter"})
+			return
+		}
+		limit = n
+	}
+	events, err := h.svc.ListAlertEvents(r.Context(), limit)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": events})
+}
+
+func actorFromRequest(r *http.Request, fallback string) string {
+	if claims := auth.ClaimsFromContext(r.Context()); claims != nil && claims.Username != "" {
+		return claims.Username
+	}
+	return fallback
 }
 
 func (h *HTTPHandler) writeError(w http.ResponseWriter, err error) {

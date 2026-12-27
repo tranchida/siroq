@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/tranchida/siroq/internal/auth"
 )
 
 templ Layout(meta PageMeta) {
@@ -78,6 +80,10 @@ templ Layout(meta PageMeta) {
 							<span>API REST</span>
 							<a href="/api/v1/status" target="_blank" class="font-mono text-[#C45A11] hover:underline">/api/v1</a>
 						</div>
+						<div class="flex items-center justify-between">
+							<span>Métriques</span>
+							<a href="/metrics" target="_blank" class="font-mono text-[#C45A11] hover:underline">/metrics</a>
+						</div>
 					</div>
 				</aside>
 
@@ -97,6 +103,17 @@ templ Layout(meta PageMeta) {
 						</div>
 						<div class="flex items-center gap-3 text-xs text-[#576371] shrink-0">
 							<span class="hidden sm:inline font-mono">NATS JetStream + GoCamel</span>
+							if claims := auth.ClaimsFromContext(ctx); claims != nil && claims.Subject != "local" {
+								<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#EFF2F5] font-mono text-[#12171D]">
+									<span>{ claims.Username }</span>
+									<span class="text-[#576371]">({ string(claims.Role) })</span>
+								</span>
+								<form method="POST" action="/ui/logout" class="inline">
+									<button type="submit" class="px-2 py-1 rounded border border-[#DCE1E7] text-xs text-[#576371] hover:text-[#12171D] hover:bg-[#F6F7F9]">
+										Déconnexion
+									</button>
+								</form>
+							}
 						</div>
 					</header>
 

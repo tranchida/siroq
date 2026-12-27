@@ -23,6 +23,7 @@ import (
 	"github.com/tranchida/siroq/internal/broker"
 	"github.com/tranchida/siroq/internal/bundle"
 	"github.com/tranchida/siroq/internal/crypto"
+	"github.com/tranchida/siroq/internal/observability"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -42,10 +43,12 @@ type Options struct {
 	Broker            *broker.Broker
 	Seal              *crypto.Seal
 	Policy            ComponentPolicy
-	AuditMode         audit.PublishMode
-	GracefulTimeout   time.Duration
-	HeartbeatInterval time.Duration
-	Logger            *slog.Logger
+	AuditMode          audit.PublishMode
+	GracefulTimeout    time.Duration
+	HeartbeatInterval  time.Duration
+	LeaseRenewInterval time.Duration
+	Metrics            *observability.Metrics
+	Logger             *slog.Logger
 }
 
 type runningBundle struct {
@@ -54,7 +57,10 @@ type runningBundle struct {
 	masker     *audit.Masker
 	workDir    string
 	routes     []string
-	state      string // RUNNING | STOPPED | FAILED
+	singleton  bool
+	role       string // ACTIVE | LEADER | STANDBY
+	elector    *leaderElector
+	state      string // RUNNING | STANDBY | STOPPED | FAILED
 	lastError  string
 	updatedAt  time.Time
 }
@@ -302,10 +308,16 @@ func (e *Engine) Stop() {
 	e.mu.Unlock()
 
 	for _, rb := range toStop {
+		if rb.elector != nil {
+			rb.elector.Stop()
+		}
 		if rb.camelCtx != nil {
 			if err := rb.camelCtx.GracefulStop(e.opts.GracefulTimeout); err != nil {
 				e.logger.Warn("graceful stop error", "mediation", rb.deployment.MediationName, "error", err)
 			}
+		}
+		if rb.singleton {
+			e.opts.Metrics.SetSingletonLeader(e.opts.EngineID, e.opts.Group, rb.deployment.MediationName, false)
 		}
 		if rb.workDir != "" {
 			_ = os.RemoveAll(rb.workDir)
@@ -339,6 +351,7 @@ func (e *Engine) Status() broker.EngineStatus {
 			Version:   rb.deployment.Version,
 			Checksum:  rb.deployment.Checksum,
 			State:     rb.state,
+			Role:      rb.role,
 			Routes:    routesCopy,
 			LastError: rb.lastError,
 			UpdatedAt: rb.updatedAt,
@@ -375,7 +388,7 @@ func ValidateBundle(
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	camelCtx, routeIDs, _, err := buildBundleContext(b, tmpDir, lookup, seal, policy, "", nil, nil, nil)
+	camelCtx, routeIDs, _, _, err := buildBundleContext(b, tmpDir, lookup, seal, policy, "", nil, nil, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -517,10 +530,16 @@ func (e *Engine) unloadBundle(ctx context.Context, mediationName string) {
 	if !ok {
 		return
 	}
+	if existing.elector != nil {
+		existing.elector.Stop()
+	}
 	if existing.camelCtx != nil {
 		if err := existing.camelCtx.GracefulStop(e.opts.GracefulTimeout); err != nil {
 			e.logger.Warn("error stopping unloaded bundle", "mediation", mediationName, "error", err)
 		}
+	}
+	if existing.singleton {
+		e.opts.Metrics.SetSingletonLeader(e.opts.EngineID, e.opts.Group, mediationName, false)
 	}
 	if existing.workDir != "" {
 		_ = os.RemoveAll(existing.workDir)
@@ -541,7 +560,7 @@ func (e *Engine) reconcileBundle(ctx context.Context, dep broker.BundleDeploymen
 
 	e.mu.RLock()
 	existing := e.bundles[name]
-	if existing != nil && existing.state == "RUNNING" &&
+	if existing != nil && (existing.state == "RUNNING" || existing.state == "STANDBY") &&
 		existing.deployment.Version == dep.Version &&
 		existing.deployment.Checksum == dep.Checksum {
 		e.mu.RUnlock()
@@ -558,18 +577,85 @@ func (e *Engine) reconcileBundle(ctx context.Context, dep broker.BundleDeploymen
 		return
 	}
 
-	// Step 2: Gracefully stop existing CamelContext if one is running.
+	// Step 2: Gracefully stop existing CamelContext & release any singleton lease.
 	var prevDep *broker.BundleDeployment
-	if existing != nil && existing.camelCtx != nil {
-		depCopy := existing.deployment
-		prevDep = &depCopy
-		if err := existing.camelCtx.GracefulStop(e.opts.GracefulTimeout); err != nil {
-			e.logger.Warn("previous bundle graceful stop returned error",
-				"mediation", name, "prevVersion", existing.deployment.Version, "error", err)
+	if existing != nil {
+		if existing.elector != nil {
+			existing.elector.Stop()
+		}
+		if existing.camelCtx != nil {
+			depCopy := existing.deployment
+			prevDep = &depCopy
+			if err := existing.camelCtx.GracefulStop(e.opts.GracefulTimeout); err != nil {
+				e.logger.Warn("previous bundle graceful stop returned error",
+					"mediation", name, "prevVersion", existing.deployment.Version, "error", err)
+			}
 		}
 	}
 
-	// Step 3: Start the new CamelContext. On failure, automatically roll back to prevDep.
+	// Step 3: Singleton bundles coordinate active leadership via NATS KV siroq_locks.
+	if candidate.singleton && e.opts.Broker.LocksKV() != nil {
+		candidate.state = "STANDBY"
+		candidate.role = "STANDBY"
+		candidate.updatedAt = time.Now().UTC()
+
+		oldDir := ""
+		e.mu.Lock()
+		if cur := e.bundles[name]; cur != nil {
+			oldDir = cur.workDir
+		}
+		e.bundles[name] = candidate
+		e.mu.Unlock()
+		if oldDir != "" && oldDir != candidate.workDir {
+			_ = os.RemoveAll(oldDir)
+		}
+
+		e.opts.Metrics.SetSingletonLeader(e.opts.EngineID, e.opts.Group, name, false)
+		elector := newLeaderElector(
+			e.opts.Broker.LocksKV(),
+			e.opts.Group,
+			name,
+			e.opts.EngineID,
+			e.opts.LeaseRenewInterval,
+			func() error {
+				if err := candidate.camelCtx.Start(); err != nil {
+					return err
+				}
+				e.mu.Lock()
+				candidate.state = "RUNNING"
+				candidate.role = "LEADER"
+				candidate.updatedAt = time.Now().UTC()
+				e.mu.Unlock()
+				e.opts.Metrics.SetSingletonLeader(e.opts.EngineID, e.opts.Group, name, true)
+				e.publishHeartbeat(ctx)
+				return nil
+			},
+			func() {
+				if err := candidate.camelCtx.GracefulStop(e.opts.GracefulTimeout); err != nil {
+					e.logger.Warn("error stopping demoted singleton bundle", "mediation", name, "error", err)
+				}
+				e.mu.Lock()
+				candidate.state = "STANDBY"
+				candidate.role = "STANDBY"
+				candidate.updatedAt = time.Now().UTC()
+				e.mu.Unlock()
+				e.opts.Metrics.SetSingletonLeader(e.opts.EngineID, e.opts.Group, name, false)
+				e.publishHeartbeat(ctx)
+			},
+			e.logger,
+		)
+		e.mu.Lock()
+		candidate.elector = elector
+		e.mu.Unlock()
+
+		acquired := elector.Start(ctx)
+		e.logger.Info("singleton mediation reconciled",
+			"mediation", name, "version", dep.Version, "leader", acquired, "routes", candidate.routes)
+		e.publishHeartbeat(ctx)
+		return
+	}
+
+	// Non-singleton bundle: start immediately on every engine in the group.
 	if err := candidate.camelCtx.Start(); err != nil {
 		e.logger.Error("new mediation failed to start; attempting automatic rollback",
 			"mediation", name, "version", dep.Version, "error", err)
@@ -599,6 +685,7 @@ func (e *Engine) reconcileBundle(ctx context.Context, dep broker.BundleDeploymen
 	}
 
 	candidate.state = "RUNNING"
+	candidate.role = "ACTIVE"
 	candidate.updatedAt = time.Now().UTC()
 
 	oldDir := ""
@@ -632,10 +719,16 @@ func (e *Engine) stopBundle(ctx context.Context, dep broker.BundleDeployment) {
 	e.mu.Unlock()
 
 	if existing != nil {
+		if existing.elector != nil {
+			existing.elector.Stop()
+		}
 		if existing.camelCtx != nil {
 			if err := existing.camelCtx.GracefulStop(e.opts.GracefulTimeout); err != nil {
 				e.logger.Warn("error stopping mediation", "mediation", name, "error", err)
 			}
+		}
+		if existing.singleton {
+			e.opts.Metrics.SetSingletonLeader(e.opts.EngineID, e.opts.Group, name, false)
 		}
 		if existing.workDir != "" {
 			_ = os.RemoveAll(existing.workDir)
@@ -689,7 +782,7 @@ func (e *Engine) prepareCandidate(dep broker.BundleDeployment) (*runningBundle, 
 		return nil, fmt.Errorf("creating bundle work dir: %w", err)
 	}
 
-	camelCtx, routeIDs, masker, err := buildBundleContext(
+	camelCtx, routeIDs, masker, singleton, err := buildBundleContext(
 		parsed,
 		workDir,
 		e.cfgCache,
@@ -698,6 +791,7 @@ func (e *Engine) prepareCandidate(dep broker.BundleDeployment) (*runningBundle, 
 		e.opts.EngineID,
 		e.opts.Broker,
 		e.auditPub,
+		e.opts.Metrics,
 		e.logger,
 	)
 	if err != nil {
@@ -711,6 +805,7 @@ func (e *Engine) prepareCandidate(dep broker.BundleDeployment) (*runningBundle, 
 		masker:     masker,
 		workDir:    workDir,
 		routes:     routeIDs,
+		singleton:  singleton,
 		updatedAt:  time.Now().UTC(),
 	}, nil
 }
@@ -724,8 +819,9 @@ func buildBundleContext(
 	engineID string,
 	brk *broker.Broker,
 	auditPub *audit.Publisher,
+	metrics *observability.Metrics,
 	logger *slog.Logger,
-) (*gocamel.CamelContext, []string, *audit.Masker, error) {
+) (*gocamel.CamelContext, []string, *audit.Masker, bool, error) {
 	medName := b.Manifest.Metadata.Name
 
 	var (
@@ -745,13 +841,13 @@ func buildBundleContext(
 	// Validate required properties & secrets declared in mediation.yaml up front.
 	for _, prop := range b.Manifest.Spec.RequiredProperties {
 		if _, err := resolveValue(medName, "prop", prop, lookup, seal); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, false, err
 		}
 	}
 	for _, sec := range b.Manifest.Spec.RequiredSecrets {
 		val, err := resolveValue(medName, "secret", sec, lookup, seal)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, false, err
 		}
 		addSecret(val)
 	}
@@ -760,10 +856,10 @@ func buildBundleContext(
 	for relPath, content := range b.Resources {
 		dst := filepath.Join(workDir, filepath.FromSlash(relPath))
 		if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
-			return nil, nil, nil, fmt.Errorf("creating resource dir for %s: %w", relPath, err)
+			return nil, nil, nil, false, fmt.Errorf("creating resource dir for %s: %w", relPath, err)
 		}
 		if err := os.WriteFile(dst, content, 0o600); err != nil {
-			return nil, nil, nil, fmt.Errorf("writing resource %s: %w", relPath, err)
+			return nil, nil, nil, false, fmt.Errorf("writing resource %s: %w", relPath, err)
 		}
 	}
 
@@ -779,13 +875,13 @@ func buildBundleContext(
 		rawYAML := b.Routes[routeFile]
 		resolvedYAML, fileSecrets, err := resolvePlaceholders(medName, workDir, rawYAML, lookup, seal)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("%s: %w", routeFile, err)
+			return nil, nil, nil, false, fmt.Errorf("%s: %w", routeFile, err)
 		}
 		for _, s := range fileSecrets {
 			addSecret(s)
 		}
 		if err := validateYAMLComponentPolicy(resolvedYAML, policy); err != nil {
-			return nil, nil, nil, fmt.Errorf("%s: %w", routeFile, err)
+			return nil, nil, nil, false, fmt.Errorf("%s: %w", routeFile, err)
 		}
 		prepared = append(prepared, preparedRouteFile{
 			name:         routeFile,
@@ -796,7 +892,7 @@ func buildBundleContext(
 
 	masker, err := audit.NewMasker(b.Manifest.Spec.Audit, resolvedSecrets)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("invalid audit masking config: %w", err)
+		return nil, nil, nil, false, fmt.Errorf("invalid audit masking config: %w", err)
 	}
 
 	camelCtx := gocamel.NewCamelContext()
@@ -812,14 +908,18 @@ func buildBundleContext(
 		}
 	}
 
-	var routeIDs []string
+	var (
+		routeIDs []string
+		graphs   []*yamldsl.Graph
+	)
 	for _, rf := range prepared {
 		var (
-			graph       *yamldsl.Graph
-			fromByID    map[string]string
+			graph    *yamldsl.Graph
+			fromByID map[string]string
 		)
 		if g, gErr := yamldsl.ParseAndValidate(rf.rawYAML); gErr == nil && g != nil {
 			graph = g
+			graphs = append(graphs, g)
 			fromByID = make(map[string]string, len(g.Routes))
 			for _, spec := range g.Routes {
 				if spec != nil && spec.ID != "" {
@@ -830,11 +930,11 @@ func buildBundleContext(
 
 		routes, err := yamldsl.LoadRoutesFromBytes(camelCtx, rf.resolvedYAML)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("%s: %w", rf.name, err)
+			return nil, nil, nil, false, fmt.Errorf("%s: %w", rf.name, err)
 		}
 		for i, r := range routes {
 			if err := r.Validate(); err != nil {
-				return nil, nil, nil, fmt.Errorf("%s: route %s invalid: %w", rf.name, r.ID, err)
+				return nil, nil, nil, false, fmt.Errorf("%s: route %s invalid: %w", rf.name, r.ID, err)
 			}
 
 			fromURI := fromByID[r.ID]
@@ -844,6 +944,10 @@ func buildBundleContext(
 
 			r.EnableMessageHistory()
 			r.Intercept(correlationInterceptor(medName))
+			r.Intercept(observability.TracingInterceptor())
+			if metrics != nil {
+				r.Intercept(metrics.RouteInterceptor(medName))
+			}
 			if auditPub != nil {
 				r.Intercept(audit.NewInterceptor(audit.InterceptorConfig{
 					MediationName:    medName,
@@ -861,7 +965,7 @@ func buildBundleContext(
 		}
 	}
 
-	return camelCtx, routeIDs, masker, nil
+	return camelCtx, routeIDs, masker, isSingletonBundle(b, graphs), nil
 }
 
 // validateYAMLComponentPolicy inspects all endpoint URIs declared in a YAML

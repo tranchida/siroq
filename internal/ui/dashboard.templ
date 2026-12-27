@@ -143,6 +143,9 @@ templ DashboardEnginesPanel(engines []broker.EngineStatus) {
 										class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#DCE1E7] bg-[#FAFBFD] font-mono text-[11px] hover:border-[#C45A11]"
 									>
 										<span>{ m.Name + "@" + m.Version }</span>
+										if m.Role == "LEADER" || m.Role == "STANDBY" {
+											<span class="px-1 rounded bg-[#EFF2F5] text-[10px] text-[#576371]">{ m.Role }</span>
+										}
 										<span class={ "w-1.5 h-1.5 rounded-full", statusDotClass(m.State) }></span>
 									</a>
 								}

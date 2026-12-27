@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tranchida/siroq/internal/auth"
 	"github.com/tranchida/siroq/internal/broker"
 	"github.com/tranchida/siroq/internal/bundle"
 	"github.com/tranchida/siroq/internal/controlplane"
@@ -24,7 +25,15 @@ import (
 // Client talks to the Siroq Control Plane REST API.
 type Client struct {
 	BaseURL    string
+	Token      string
 	HTTPClient *http.Client
+}
+
+// LoginResult is returned by POST /api/v1/auth/login.
+type LoginResult struct {
+	Token string                `json:"token"`
+	CSRF  string                `json:"csrf"`
+	User  controlplane.UserView `json:"user"`
 }
 
 // NewClient constructs a Control Plane API client.
@@ -242,6 +251,7 @@ func (c *Client) GetAuditPayload(ctx context.Context, id, side string) ([]byte, 
 	if err != nil {
 		return nil, "", err
 	}
+	c.applyAuth(req)
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
 		return nil, "", err
@@ -375,6 +385,98 @@ func (c *Client) RevokeSDKKey(ctx context.Context, keyHash string) error {
 	return c.doJSON(ctx, http.MethodDelete, "/api/v1/api-keys/"+url.PathEscape(keyHash), nil, nil)
 }
 
+// Login authenticates with local username/password and returns a signed JWT + user profile.
+func (c *Client) Login(ctx context.Context, username, password string) (*LoginResult, error) {
+	var out LoginResult
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		"username": username,
+		"password": password,
+	}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Me returns the authenticated principal's claims from /api/v1/auth/me.
+func (c *Client) Me(ctx context.Context) (*auth.Claims, error) {
+	var out auth.Claims
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/auth/me", nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// CreateUser creates or updates a Siroq RBAC user.
+func (c *Client) CreateUser(ctx context.Context, p controlplane.CreateUserParams) (*controlplane.UserView, error) {
+	var out controlplane.UserView
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/users", p, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListUsers lists all configured Siroq users.
+func (c *Client) ListUsers(ctx context.Context) ([]controlplane.UserView, error) {
+	var resp struct {
+		Users []controlplane.UserView `json:"users"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/users", nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Users, nil
+}
+
+// DeleteUser deletes a Siroq user by username.
+func (c *Client) DeleteUser(ctx context.Context, username string) error {
+	return c.doJSON(ctx, http.MethodDelete, "/api/v1/users/"+url.PathEscape(username), nil, nil)
+}
+
+// UpsertAlertRule creates or updates a native alerting rule.
+func (c *Client) UpsertAlertRule(ctx context.Context, rule store.AlertRule) (*store.AlertRule, error) {
+	var out store.AlertRule
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/alerts/rules", rule, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListAlertRules lists all native alerting rules.
+func (c *Client) ListAlertRules(ctx context.Context) ([]store.AlertRule, error) {
+	var resp struct {
+		Rules []store.AlertRule `json:"rules"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/alerts/rules", nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Rules, nil
+}
+
+// DeleteAlertRule deletes an alerting rule by ID.
+func (c *Client) DeleteAlertRule(ctx context.Context, id string) error {
+	return c.doJSON(ctx, http.MethodDelete, "/api/v1/alerts/rules/"+url.PathEscape(id), nil, nil)
+}
+
+// ListAlertEvents lists recent triggered alert events.
+func (c *Client) ListAlertEvents(ctx context.Context, limit int) ([]store.AlertEvent, error) {
+	path := "/api/v1/alerts/events"
+	if limit > 0 {
+		path += "?limit=" + strconv.Itoa(limit)
+	}
+	var resp struct {
+		Events []store.AlertEvent `json:"events"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Events, nil
+}
+
+func (c *Client) applyAuth(req *http.Request) {
+	if tok := strings.TrimSpace(c.Token); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+}
+
 func loadBundleBytes(path string) ([]byte, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -414,6 +516,7 @@ func (c *Client) doBytes(ctx context.Context, method, path, contentType string, 
 	if len(body) > 0 {
 		req.Header.Set("Content-Type", contentType)
 	}
+	c.applyAuth(req)
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {

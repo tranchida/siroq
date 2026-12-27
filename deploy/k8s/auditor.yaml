@@ -1,0 +1,77 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: siroq-auditor
+  namespace: siroq
+  labels:
+    app.kubernetes.io/name: siroq-auditor
+    siroq.io/metrics: "true"
+spec:
+  selector:
+    app.kubernetes.io/name: siroq-auditor
+  ports:
+    - name: metrics
+      port: 9093
+      targetPort: 9093
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: siroq-auditor
+  namespace: siroq
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: siroq-auditor
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: siroq-auditor
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: auditor
+          image: siroq:1.0.0-phase5
+          args:
+            - auditor
+            - --nats-url=$(SIROQ_NATS_URL)
+            - --db-driver=$(SIROQ_DB_DRIVER)
+            - --dsn=$(SIROQ_DB_DSN)
+            - --metrics-addr=0.0.0.0:9093
+            - --json-logs=true
+          envFrom:
+            - configMapRef:
+                name: siroq-config
+            - secretRef:
+                name: siroq-secrets
+          ports:
+            - containerPort: 9093
+              name: metrics
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi

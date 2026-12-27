@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: siroq-config
+  namespace: siroq
+data:
+  SIROQ_NATS_URL: "nats://siroq-nats:4222"
+  SIROQ_DB_DRIVER: "postgres"
+  SIROQ_AUTH_ENABLED: "true"
+  SIROQ_JSON_LOGS: "true"
+  SIROQ_SECURE_COOKIES: "true"
+  OTEL_EXPORTER_OTLP_ENDPOINT: ""

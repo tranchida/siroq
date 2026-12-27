@@ -145,6 +145,42 @@ type PurgeResult struct {
 	DeletedPayloadRefs []string `json:"deletedPayloadRefs,omitempty"`
 }
 
+// User represents a local or OIDC-provisioned Siroq operator/admin/viewer account.
+type User struct {
+	ID           string    `json:"id"`
+	Username     string    `json:"username"`
+	Email        string    `json:"email"`
+	PasswordHash string    `json:"-"`
+	Role         string    `json:"role"` // Admin | Operator | Viewer
+	OIDCSubject  string    `json:"oidcSubject,omitempty"`
+	Enabled      bool      `json:"enabled"`
+	CreatedAt    time.Time `json:"createdAt"`
+}
+
+// AlertRule defines an operational alerting rule evaluated by Siroq's alerting engine.
+type AlertRule struct {
+	ID            string    `json:"id"`
+	Name          string    `json:"name"`
+	ConditionType string    `json:"conditionType"` // dlq_depth | engine_offline | mediation_failed | error_rate
+	ThresholdJSON string    `json:"thresholdJson"`
+	ChannelsJSON  string    `json:"channelsJson"`
+	Enabled       bool      `json:"enabled"`
+	CooldownSec   int       `json:"cooldownSec"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
+}
+
+// AlertEvent records a triggered (and optionally resolved) alert notification.
+type AlertEvent struct {
+	ID          string     `json:"id"`
+	RuleID      string     `json:"ruleId"`
+	Severity    string     `json:"severity"` // info | warning | critical
+	Summary     string     `json:"summary"`
+	PayloadJSON string     `json:"payloadJson"`
+	TriggeredAt time.Time  `json:"triggeredAt"`
+	ResolvedAt  *time.Time `json:"resolvedAt,omitempty"`
+}
+
 // Store defines the persistence contract implemented by SQLite (Phase 1) and PostgreSQL (Phase 2).
 type Store interface {
 	Close() error
@@ -171,4 +207,18 @@ type Store interface {
 	QueryAuditExchanges(ctx context.Context, filter AuditFilter) (*AuditPage, error)
 	MarkAuditExchangeReplayed(ctx context.Context, id, replayedBy string) error
 	PurgeAuditBefore(ctx context.Context, cutoff time.Time, mediationName string) (*PurgeResult, error)
+
+	// Users (RBAC & OIDC)
+	UpsertUser(ctx context.Context, user User) (*User, error)
+	GetUserByUsername(ctx context.Context, username string) (*User, error)
+	GetUserByOIDCSubject(ctx context.Context, subject string) (*User, error)
+	ListUsers(ctx context.Context) ([]User, error)
+	DeleteUser(ctx context.Context, username string) error
+
+	// Alerting rules & events
+	UpsertAlertRule(ctx context.Context, rule AlertRule) (*AlertRule, error)
+	ListAlertRules(ctx context.Context) ([]AlertRule, error)
+	DeleteAlertRule(ctx context.Context, id string) error
+	InsertAlertEvent(ctx context.Context, evt AlertEvent) (*AlertEvent, error)
+	ListAlertEvents(ctx context.Context, limit int) ([]AlertEvent, error)
 }

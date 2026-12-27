@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/tranchida/siroq/internal/app"
 	"github.com/tranchida/siroq/internal/audit"
+	"github.com/tranchida/siroq/internal/auth"
 	"github.com/tranchida/siroq/internal/broker"
 	"github.com/tranchida/siroq/internal/controlplane"
 	"github.com/tranchida/siroq/internal/ctl"
@@ -78,6 +80,12 @@ func runStart(args []string) error {
 	disabled := fs.String("disable-components", "", "Comma-separated list of component schemes to disable")
 	auditMode := fs.String("audit-mode", string(audit.ModeBestEffort), "Audit publish mode (best-effort or strict-ack)")
 	retentionDays := fs.Int("retention-days", 30, "Default audit retention in days")
+	authEnabled := fs.Bool("auth-enabled", envBool("SIROQ_AUTH_ENABLED"), "Enable Control Plane authentication and 3-role RBAC")
+	adminUser := fs.String("admin-user", envOrDefault("SIROQ_ADMIN_USER", "admin"), "Bootstrap Admin username when auth is enabled")
+	adminPass := fs.String("admin-password", os.Getenv("SIROQ_ADMIN_PASSWORD"), "Bootstrap Admin password when auth is enabled")
+	jwtSecret := fs.String("jwt-secret", os.Getenv("SIROQ_JWT_SECRET"), "HMAC-SHA256 secret for JWT session signing")
+	otlpEndpoint := fs.String("otlp-endpoint", os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), "Optional OpenTelemetry OTLP/HTTP endpoint")
+	jsonLogs := fs.Bool("json-logs", envBool("SIROQ_JSON_LOGS"), "Emit structured JSON logs via log/slog")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -87,7 +95,7 @@ func runStart(args []string) error {
 		return err
 	}
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logger := newLogger(*jsonLogs)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -96,17 +104,19 @@ func runStart(args []string) error {
 		GRPCAddr:              *grpcAddr,
 		GatewayAllowAnonymous: allowAnon,
 		DataDir:               *dataDir,
-		DBDriver:      *dbDriver,
-		DBDSN:         *dsn,
-		NATSHost:      *natsHost,
-		NATSPort:      *natsPort,
-		Group:         *group,
-		EngineID:      *engineID,
-		AllowExec:     *allowExec,
-		Disabled:      splitCSV(*disabled),
-		AuditMode:     mode,
-		RetentionDays: *retentionDays,
-		Logger:        logger,
+		DBDriver:              *dbDriver,
+		DBDSN:                 *dsn,
+		NATSHost:              *natsHost,
+		NATSPort:              *natsPort,
+		Group:                 *group,
+		EngineID:              *engineID,
+		AllowExec:             *allowExec,
+		Disabled:              splitCSV(*disabled),
+		AuditMode:             mode,
+		RetentionDays:         *retentionDays,
+		Auth:                  buildCLIAuthConfig(*authEnabled, *adminUser, *adminPass, *jwtSecret),
+		OTLPEndpoint:          *otlpEndpoint,
+		Logger:                logger,
 	})
 	if err != nil {
 		return err
@@ -127,22 +137,30 @@ func runControlPlane(args []string) error {
 	dsn := fs.String("dsn", "", "Database DSN (PostgreSQL connection string or SQLite path)")
 	dbPath := fs.String("db", "data/siroq.db", "SQLite database path (alias for --dsn when --db-driver=sqlite)")
 	dataDir := fs.String("data-dir", "", "Local data directory for master.key fallback")
+	authEnabled := fs.Bool("auth-enabled", envBool("SIROQ_AUTH_ENABLED"), "Enable Control Plane authentication and 3-role RBAC")
+	adminUser := fs.String("admin-user", envOrDefault("SIROQ_ADMIN_USER", "admin"), "Bootstrap Admin username when auth is enabled")
+	adminPass := fs.String("admin-password", os.Getenv("SIROQ_ADMIN_PASSWORD"), "Bootstrap Admin password when auth is enabled")
+	jwtSecret := fs.String("jwt-secret", os.Getenv("SIROQ_JWT_SECRET"), "HMAC-SHA256 secret for JWT session signing")
+	otlpEndpoint := fs.String("otlp-endpoint", os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), "Optional OpenTelemetry OTLP/HTTP endpoint")
+	jsonLogs := fs.Bool("json-logs", envBool("SIROQ_JSON_LOGS"), "Emit structured JSON logs via log/slog")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logger := newLogger(*jsonLogs)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	rt, err := app.StartControlPlane(ctx, app.ControlPlaneConfig{
-		HTTPAddr: *httpAddr,
-		NATSURL:  *natsURL,
-		DBDriver: *dbDriver,
-		DBDSN:    *dsn,
-		DBPath:   *dbPath,
-		DataDir:  *dataDir,
-		Logger:   logger,
+		HTTPAddr:     *httpAddr,
+		NATSURL:      *natsURL,
+		DBDriver:     *dbDriver,
+		DBDSN:        *dsn,
+		DBPath:       *dbPath,
+		DataDir:      *dataDir,
+		Auth:         buildCLIAuthConfig(*authEnabled, *adminUser, *adminPass, *jwtSecret),
+		OTLPEndpoint: *otlpEndpoint,
+		Logger:       logger,
 	})
 	if err != nil {
 		return err
@@ -164,11 +182,14 @@ func runAuditor(args []string) error {
 	flushInterval := fs.Duration("flush-interval", 200*time.Millisecond, "Maximum wait before flushing partial batch")
 	purgeInterval := fs.Duration("purge-interval", 1*time.Hour, "Interval between retention purges")
 	retentionDays := fs.Int("retention-days", 30, "Default audit retention period in days")
+	metricsAddr := fs.String("metrics-addr", "", "Optional HTTP listen address for /metrics and /healthz (e.g. :9092)")
+	otlpEndpoint := fs.String("otlp-endpoint", os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), "Optional OpenTelemetry OTLP/HTTP endpoint")
+	jsonLogs := fs.Bool("json-logs", envBool("SIROQ_JSON_LOGS"), "Emit structured JSON logs via log/slog")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logger := newLogger(*jsonLogs)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -181,6 +202,8 @@ func runAuditor(args []string) error {
 		FlushInterval: *flushInterval,
 		PurgeInterval: *purgeInterval,
 		RetentionDays: *retentionDays,
+		MetricsAddr:   *metricsAddr,
+		OTLPEndpoint:  *otlpEndpoint,
 		Logger:        logger,
 	})
 	if err != nil {
@@ -201,23 +224,27 @@ func runEngine(args []string) error {
 	engineID := fs.String("id", "", "Engine identifier")
 	allowExec := fs.Bool("allow-exec", false, "Enable gocamel exec: component")
 	disabled := fs.String("disable-components", "", "Comma-separated list of component schemes to disable")
+	metricsAddr := fs.String("metrics-addr", "", "Optional HTTP listen address for /metrics and /healthz (e.g. :9091)")
+	otlpEndpoint := fs.String("otlp-endpoint", os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), "Optional OpenTelemetry OTLP/HTTP endpoint")
+	jsonLogs := fs.Bool("json-logs", envBool("SIROQ_JSON_LOGS"), "Emit structured JSON logs via log/slog")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logger := newLogger(*jsonLogs)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	rt, err := app.StartEngine(
-		ctx,
-		*natsURL,
-		*group,
-		*engineID,
-		os.Getenv("SIROQ_MASTER_KEY"),
-		engine.ComponentPolicy{AllowExec: *allowExec, Disabled: splitCSV(*disabled)},
-		logger,
-	)
+	rt, err := app.StartEngineWithConfig(ctx, app.EngineConfig{
+		NATSURL:      *natsURL,
+		Group:        *group,
+		EngineID:     *engineID,
+		MasterKey:    os.Getenv("SIROQ_MASTER_KEY"),
+		Policy:       engine.ComponentPolicy{AllowExec: *allowExec, Disabled: splitCSV(*disabled)},
+		MetricsAddr:  *metricsAddr,
+		OTLPEndpoint: *otlpEndpoint,
+		Logger:       logger,
+	})
 	if err != nil {
 		return err
 	}
@@ -236,6 +263,7 @@ func runCtl(args []string) error {
 
 	fs := flag.NewFlagSet("ctl", flag.ContinueOnError)
 	baseURL := fs.String("url", defaultURL, "Siroq Control Plane URL")
+	tokenFlag := fs.String("token", os.Getenv("SIROQ_TOKEN"), "Bearer JWT or Admin API key (defaults to SIROQ_TOKEN or ~/.siroq/token)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -246,6 +274,11 @@ func runCtl(args []string) error {
 	}
 
 	client := ctl.NewClient(*baseURL)
+	if tok := strings.TrimSpace(*tokenFlag); tok != "" {
+		client.Token = tok
+	} else if savedTok := loadSavedToken(); savedTok != "" {
+		client.Token = savedTok
+	}
 	if rest[0] == "audit" && len(rest) > 1 && rest[1] == "tail" {
 		return runAuditTailCtl(client, rest[2:])
 	}
@@ -274,7 +307,11 @@ func runCtl(args []string) error {
 		for _, e := range st.Engines {
 			var parts []string
 			for _, m := range e.Mediations {
-				parts = append(parts, fmt.Sprintf("%s@%s(%s)", m.Name, m.Version, m.State))
+				roleSuffix := ""
+				if m.Role == "LEADER" || m.Role == "STANDBY" {
+					roleSuffix = "/" + m.Role
+				}
+				parts = append(parts, fmt.Sprintf("%s@%s(%s%s)", m.Name, m.Version, m.State, roleSuffix))
 			}
 			fmt.Fprintf(tw2, "%s\t%s\t%s\t%s\n", e.EngineID, e.Group, strings.Join(parts, ", "), e.LastSeen.Format(time.RFC3339))
 		}
@@ -403,6 +440,15 @@ func runCtl(args []string) error {
 
 	case "apikey":
 		return runAPIKeyCtl(ctx, client, rest[1:])
+
+	case "login":
+		return runLoginCtl(ctx, client, rest[1:])
+
+	case "users":
+		return runUsersCtl(ctx, client, rest[1:])
+
+	case "alerts":
+		return runAlertsCtl(ctx, client, rest[1:])
 
 	default:
 		printCtlUsage()
@@ -994,11 +1040,13 @@ func runGateway(args []string) error {
 	tlsCert := fs.String("tls-cert", "", "TLS server certificate PEM path")
 	tlsKey := fs.String("tls-key", "", "TLS server key PEM path")
 	tlsClientCA := fs.String("tls-client-ca", "", "Optional client CA PEM path to enable mTLS")
+	otlpEndpoint := fs.String("otlp-endpoint", os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), "Optional OpenTelemetry OTLP/HTTP endpoint")
+	jsonLogs := fs.Bool("json-logs", envBool("SIROQ_JSON_LOGS"), "Emit structured JSON logs via log/slog")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logger := newLogger(*jsonLogs)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -1010,6 +1058,7 @@ func runGateway(args []string) error {
 		TLSCertFile:     *tlsCert,
 		TLSKeyFile:      *tlsKey,
 		TLSClientCAFile: *tlsClientCA,
+		OTLPEndpoint:    *otlpEndpoint,
 		Logger:          logger,
 	})
 	if err != nil {
@@ -1079,6 +1128,228 @@ func runAPIKeyCtl(ctx context.Context, client *ctl.Client, args []string) error 
 	}
 }
 
+func runLoginCtl(ctx context.Context, client *ctl.Client, args []string) error {
+	fs := flag.NewFlagSet("login", flag.ContinueOnError)
+	username := fs.String("username", "admin", "Username")
+	password := fs.String("password", "", "Password")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*password) == "" {
+		return errors.New("usage: siroq ctl login --username <user> --password <pass>")
+	}
+	res, err := client.Login(ctx, *username, *password)
+	if err != nil {
+		return err
+	}
+	if res.Token != "" {
+		if err := saveToken(res.Token); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: could not save token locally: %v\n", err)
+		}
+	}
+	fmt.Printf("Logged in as %s (role=%s)\n", res.User.Username, res.User.Role)
+	return nil
+}
+
+func runUsersCtl(ctx context.Context, client *ctl.Client, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: siroq ctl users <list|create|delete> ...")
+	}
+	switch args[0] {
+	case "list":
+		users, err := client.ListUsers(ctx)
+		if err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "USERNAME\tROLE\tEMAIL\tENABLED\tCREATED AT")
+		for _, u := range users {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%v\t%s\n", u.Username, u.Role, u.Email, u.Enabled, u.CreatedAt.Format(time.RFC3339))
+		}
+		return tw.Flush()
+
+	case "create":
+		ufs := flag.NewFlagSet("users create", flag.ContinueOnError)
+		username := ufs.String("username", "", "Username")
+		password := ufs.String("password", "", "Password (min 6 chars)")
+		email := ufs.String("email", "", "Email address")
+		role := ufs.String("role", string(auth.RoleViewer), "RBAC role (Viewer, Operator, Admin)")
+		if err := ufs.Parse(args[1:]); err != nil {
+			return err
+		}
+		u, err := client.CreateUser(ctx, controlplane.CreateUserParams{
+			Username: *username,
+			Password: *password,
+			Email:    *email,
+			Role:     *role,
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Saved user %s (role=%s)\n", u.Username, u.Role)
+		return nil
+
+	case "delete":
+		if len(args) != 2 {
+			return errors.New("usage: siroq ctl users delete <username>")
+		}
+		if err := client.DeleteUser(ctx, args[1]); err != nil {
+			return err
+		}
+		fmt.Printf("Deleted user %s\n", args[1])
+		return nil
+
+	default:
+		return fmt.Errorf("unknown users subcommand %q", args[0])
+	}
+}
+
+func runAlertsCtl(ctx context.Context, client *ctl.Client, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: siroq ctl alerts <rules|events|add-rule|delete-rule> ...")
+	}
+	switch args[0] {
+	case "rules":
+		rules, err := client.ListAlertRules(ctx)
+		if err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "ID\tNAME\tCONDITION\tENABLED\tCOOLDOWN\tTHRESHOLD")
+		for _, r := range rules {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%v\t%ds\t%s\n", r.ID, r.Name, r.ConditionType, r.Enabled, r.CooldownSec, r.ThresholdJSON)
+		}
+		return tw.Flush()
+
+	case "events":
+		efs := flag.NewFlagSet("alerts events", flag.ContinueOnError)
+		limit := efs.Int("limit", 50, "Maximum events to list")
+		if err := efs.Parse(args[1:]); err != nil {
+			return err
+		}
+		events, err := client.ListAlertEvents(ctx, *limit)
+		if err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "TRIGGERED AT\tRULE ID\tSEVERITY\tSUMMARY")
+		for _, ev := range events {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", ev.TriggeredAt.Format(time.RFC3339), ev.RuleID, ev.Severity, truncateText(ev.Summary, 80))
+		}
+		return tw.Flush()
+
+	case "add-rule":
+		afs := flag.NewFlagSet("alerts add-rule", flag.ContinueOnError)
+		name := afs.String("name", "", "Rule name")
+		cond := afs.String("condition", "dlq_depth", "Condition type (dlq_depth|engine_offline|mediation_failed|error_rate)")
+		threshold := afs.String("threshold", `{"maxDlq":10}`, "Threshold JSON")
+		channels := afs.String("channels", `[]`, "Channels JSON array")
+		cooldown := afs.Int("cooldown", 300, "Cooldown in seconds")
+		if err := afs.Parse(args[1:]); err != nil {
+			return err
+		}
+		saved, err := client.UpsertAlertRule(ctx, store.AlertRule{
+			Name:          *name,
+			ConditionType: *cond,
+			ThresholdJSON: *threshold,
+			ChannelsJSON:  *channels,
+			CooldownSec:   *cooldown,
+			Enabled:       true,
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Saved alert rule %s (%s, id=%s)\n", saved.Name, saved.ConditionType, saved.ID)
+		return nil
+
+	case "delete-rule":
+		if len(args) != 2 {
+			return errors.New("usage: siroq ctl alerts delete-rule <id>")
+		}
+		if err := client.DeleteAlertRule(ctx, args[1]); err != nil {
+			return err
+		}
+		fmt.Printf("Deleted alert rule %s\n", args[1])
+		return nil
+
+	default:
+		return fmt.Errorf("unknown alerts subcommand %q", args[0])
+	}
+}
+
+func newLogger(jsonOutput bool) *slog.Logger {
+	opts := &slog.HandlerOptions{Level: slog.LevelInfo}
+	if jsonOutput {
+		return slog.New(slog.NewJSONHandler(os.Stdout, opts))
+	}
+	return slog.New(slog.NewTextHandler(os.Stdout, opts))
+}
+
+func envBool(key string) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	return v == "1" || v == "true" || v == "yes"
+}
+
+func envOrDefault(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func buildCLIAuthConfig(enabled bool, adminUser, adminPass, jwtSecret string) app.AuthConfig {
+	cfg := app.AuthConfig{
+		Enabled:       enabled,
+		AdminUsername: adminUser,
+		AdminPassword: adminPass,
+		JWTSecret:     jwtSecret,
+		SecureCookies: envBool("SIROQ_SECURE_COOKIES"),
+	}
+	if issuer := strings.TrimSpace(os.Getenv("SIROQ_OIDC_ISSUER_URL")); issuer != "" {
+		cfg.OIDC = &auth.OIDCConfig{
+			IssuerURL:      issuer,
+			ClientID:       os.Getenv("SIROQ_OIDC_CLIENT_ID"),
+			ClientSecret:   os.Getenv("SIROQ_OIDC_CLIENT_SECRET"),
+			RedirectURL:    os.Getenv("SIROQ_OIDC_REDIRECT_URL"),
+			AdminGroups:    splitCSV(os.Getenv("SIROQ_OIDC_ADMIN_GROUPS")),
+			OperatorGroups: splitCSV(os.Getenv("SIROQ_OIDC_OPERATOR_GROUPS")),
+			ViewerGroups:   splitCSV(os.Getenv("SIROQ_OIDC_VIEWER_GROUPS")),
+		}
+	}
+	return cfg
+}
+
+func tokenFilePath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".siroq", "token")
+}
+
+func saveToken(tok string) error {
+	p := tokenFilePath()
+	if p == "" {
+		return errors.New("cannot resolve user home directory")
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(p, []byte(strings.TrimSpace(tok)+"\n"), 0o600)
+}
+
+func loadSavedToken() string {
+	p := tokenFilePath()
+	if p == "" {
+		return ""
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
 func printUsage() {
 	fmt.Print(`Siroq — Enterprise Service Bus in Go (powered by GoCamel & NATS JetStream)
 
@@ -1122,5 +1393,9 @@ Subcommands:
   dlq replay-batch [flags]                Replay matching dead-lettered messages
   dlq delete <seq>                        Delete a dead-lettered message
   dlq purge [--subject s]                 Purge dead-lettered messages
+  apikey <create|list|revoke>             Manage SDK Gateway API keys
+  login --username u --password p         Authenticate and store JWT locally
+  users <list|create|delete>              Manage Control Plane RBAC users
+  alerts <rules|events|add-rule|delete-rule> Manage native alerting rules & events
 `)
 }

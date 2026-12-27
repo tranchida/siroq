@@ -130,6 +130,14 @@
     showToast(evt.detail);
   });
 
+  // Attach CSRF header from siroq_csrf cookie on HTMX state-changing requests.
+  document.body.addEventListener("htmx:configRequest", function (evt) {
+    var m = document.cookie.match(/(?:^|;\s*)siroq_csrf=([^;]+)/);
+    if (m && m[1]) {
+      evt.detail.headers["X-Siroq-CSRF"] = decodeURIComponent(m[1]);
+    }
+  });
+
   // Expose helper for Alpine components to update a CodeMirror instance programmatically.
   window.siroqSetEditorValue = function (textareaId, text) {
     var ta = document.getElementById(textareaId);

@@ -333,7 +333,7 @@ spec:
 	pub := audit.NewPublisher(brk, audit.ModeStrictAck, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	defer func() { _ = pub.Close(context.Background()) }()
 
-	camelCtx, _, masker, err := buildBundleContext(
+	camelCtx, _, masker, _, err := buildBundleContext(
 		b,
 		t.TempDir(),
 		cache,
@@ -342,6 +342,7 @@ spec:
 		"eng-audit-1",
 		brk,
 		pub,
+		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
 	if err != nil {

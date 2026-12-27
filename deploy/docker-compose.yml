@@ -1,0 +1,145 @@
+services:
+  nats:
+    image: nats:2.10.24-alpine
+    command: ["-js", "-m", "8222", "-sd", "/data/nats"]
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    volumes:
+      - nats_data:/data/nats
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8222/healthz | grep -q ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17.2-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-siroq}
+      POSTGRES_USER: ${POSTGRES_USER:-siroq}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-siroq_dev_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-siroq} -d ${POSTGRES_DB:-siroq}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  control-plane:
+    build:
+      context: ..
+      dockerfile: deploy/Containerfile
+    image: siroq:1.0.0-phase5
+    command:
+      - control-plane
+      - --http-addr=0.0.0.0:8080
+      - --nats-url=nats://nats:4222
+      - --db-driver=postgres
+      - --dsn=postgres://${POSTGRES_USER:-siroq}:${POSTGRES_PASSWORD:-siroq_dev_password}@postgres:5432/${POSTGRES_DB:-siroq}?sslmode=disable
+      - --auth-enabled=${SIROQ_AUTH_ENABLED:-true}
+      - --json-logs=true
+    environment:
+      SIROQ_MASTER_KEY: ${SIROQ_MASTER_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      SIROQ_ADMIN_USER: ${SIROQ_ADMIN_USER:-admin}
+      SIROQ_ADMIN_PASSWORD: ${SIROQ_ADMIN_PASSWORD:-siroq-admin-change-me}
+      SIROQ_JWT_SECRET: ${SIROQ_JWT_SECRET:-siroq-jwt-secret-change-me-in-production}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    ports:
+      - "8080:8080"
+    depends_on:
+      nats:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  engine-1:
+    image: siroq:1.0.0-phase5
+    command:
+      - engine
+      - --nats-url=nats://nats:4222
+      - --group=default
+      - --id=engine-1
+      - --metrics-addr=0.0.0.0:9091
+      - --json-logs=true
+    environment:
+      SIROQ_MASTER_KEY: ${SIROQ_MASTER_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    ports:
+      - "9091:9091"
+    depends_on:
+      nats:
+        condition: service_healthy
+      control-plane:
+        condition: service_started
+    restart: unless-stopped
+
+  engine-2:
+    image: siroq:1.0.0-phase5
+    command:
+      - engine
+      - --nats-url=nats://nats:4222
+      - --group=default
+      - --id=engine-2
+      - --metrics-addr=0.0.0.0:9091
+      - --json-logs=true
+    environment:
+      SIROQ_MASTER_KEY: ${SIROQ_MASTER_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    ports:
+      - "9092:9091"
+    depends_on:
+      nats:
+        condition: service_healthy
+      control-plane:
+        condition: service_started
+    restart: unless-stopped
+
+  gateway:
+    image: siroq:1.0.0-phase5
+    command:
+      - gateway
+      - --grpc-addr=0.0.0.0:9443
+      - --http-addr=0.0.0.0:8081
+      - --nats-url=nats://nats:4222
+      - --allow-anonymous=false
+      - --json-logs=true
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    ports:
+      - "9443:9443"
+      - "8081:8081"
+    depends_on:
+      nats:
+        condition: service_healthy
+    restart: unless-stopped
+
+  auditor:
+    image: siroq:1.0.0-phase5
+    command:
+      - auditor
+      - --nats-url=nats://nats:4222
+      - --db-driver=postgres
+      - --dsn=postgres://${POSTGRES_USER:-siroq}:${POSTGRES_PASSWORD:-siroq_dev_password}@postgres:5432/${POSTGRES_DB:-siroq}?sslmode=disable
+      - --metrics-addr=0.0.0.0:9093
+      - --json-logs=true
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    ports:
+      - "9093:9093"
+    depends_on:
+      nats:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  nats_data:
+  postgres_data:
