@@ -175,4 +175,73 @@ func TestMediationDetailPageRendersJSEditorHost(t *testing.T) {
 	if !strings.Contains(html, `data-cm-mode="javascript"`) {
 		t.Fatalf("expected CodeMirror javascript mode on script editor host")
 	}
+	if !strings.Contains(html, `Scripts JavaScript (1)`) {
+		t.Fatalf("expected scripts section heading with count")
+	}
+}
+
+func TestMediationDetailPageScriptGridAlignment(t *testing.T) {
+	t.Parallel()
+
+	render := func(scripts []controlplane.ScriptFileSource) string {
+		t.Helper()
+		var buf bytes.Buffer
+		err := MediationDetailPage(MediationDetailData{
+			Meta:      PageMeta{Title: "orders", ActiveNav: "mediations"},
+			Mediation: store.Mediation{Name: "orders", ActiveVersion: "1.0.0", Status: "DEPLOYED"},
+			RouteFiles: []controlplane.RouteFileGraph{
+				{File: "routes/main.yaml", YAML: "- route:\n    id: r1\n"},
+			},
+			ScriptFiles: scripts,
+		}).Render(context.Background(), &buf)
+		if err != nil {
+			t.Fatalf("Render() error = %v", err)
+		}
+		return buf.String()
+	}
+
+	t.Run("single script uses full-width single column grid", func(t *testing.T) {
+		t.Parallel()
+		html := render([]controlplane.ScriptFileSource{
+			{File: "scripts/enrich.js", Source: "export function process(e) {}"},
+		})
+		if strings.Count(html, "siroq-resource-grid-2") != 1 {
+			t.Fatalf("expected only YAML grid to be 2-column when 1 script is present")
+		}
+		if strings.Contains(html, "siroq-resource-span-2") {
+			t.Fatalf("did not expect span-2 with 1 route and 1 script")
+		}
+	})
+
+	t.Run("two scripts use 2-column grid without span-2", func(t *testing.T) {
+		t.Parallel()
+		html := render([]controlplane.ScriptFileSource{
+			{File: "scripts/a.js", Source: "export function process(e) {}"},
+			{File: "scripts/b.js", Source: "export function process(e) {}"},
+		})
+		if strings.Count(html, "siroq-resource-grid-2") != 2 {
+			t.Fatalf("expected both YAML and scripts grids to be 2-column")
+		}
+		if strings.Contains(html, "siroq-resource-span-2") {
+			t.Fatalf("did not expect span-2 for even number of scripts")
+		}
+		if !strings.Contains(html, `data-cm-target="edit-script-1"`) {
+			t.Fatalf("expected second script editor host")
+		}
+	})
+
+	t.Run("three scripts span last odd script across both columns", func(t *testing.T) {
+		t.Parallel()
+		html := render([]controlplane.ScriptFileSource{
+			{File: "scripts/a.js", Source: "export function process(e) {}"},
+			{File: "scripts/b.js", Source: "export function process(e) {}"},
+			{File: "scripts/c.js", Source: "export function process(e) {}"},
+		})
+		if strings.Count(html, "siroq-resource-grid-2") != 2 {
+			t.Fatalf("expected 2-column grid for 3 scripts")
+		}
+		if strings.Count(html, "siroq-resource-span-2") != 1 {
+			t.Fatalf("expected last odd script card to span 2 columns")
+		}
+	})
 }
