@@ -16,6 +16,8 @@ Siroq consolidates routing, messaging durability, dynamic business logic, audit/
   - `siroq engine` — stateless GoCamel execution node with hot-reload, rollback, and NATS KV singleton leader election.
   - `siroq gateway` — gRPC + HTTP/JSON SDK Gateway with strict envelope validation, scoped API keys, mTLS, and Claim-Check.
   - `siroq auditor` — durable JetStream-to-SQL batch writer and TTL retention purger.
+  - `siroq init` — scaffold a new mediation project from a built-in template (`nats-js`, `minimal`, `timer`, `http-bridge`) with an embedded AI agent skill.
+  - `siroq skill` — install or export the `siroq-mediation` AI agent skill (`SKILL.md` for Antigravity, Claude Code, Codex, Cursor).
   - `siroq test` — offline local mediation test runner with mocked endpoints and JSON/header assertions.
   - `siroq ctl` — operational CLI for deployments, config/secrets, users, API keys, audit, DLQ, queue transfers, and alerts.
 
@@ -49,9 +51,20 @@ A mediation is a versioned ZIP bundle containing `mediation.yaml`, `routes/*.yam
 
 - **GoCamel YAML DSL & 15+ connectors**: route across NATS JetStream, HTTP, gRPC, Kafka, STOMP, SFTP, FTP, SMB, File, Mail, Redis, MongoDB, Cron, Telegram, and Webex (`exec:` is disabled by default unless `--allow-exec` is set).
 - **Dynamic JavaScript business logic (`goja`)**: place sandboxed ES module (`export function process(exchange)`) or CommonJS files under `scripts/` and invoke them from YAML routes via `process: { ref: "script:enrich" }`. Scripts are compiled and validated on `siroq ctl validate`, hot-reloaded with the bundle without recompiling Siroq, isolated with strict CPU timeouts (no OS/FS access), and editable/diffable in the Web Console.
+- **Project scaffolding & AI Agent Skill (`siroq init` & `siroq skill`)**: bootstrap a ready-to-test mediation bundle from built-in templates (`nats-js` default, `minimal`, `timer`, `http-bridge`). By default `siroq init` also scaffolds `.agents/skills/siroq-mediation/SKILL.md` (automatically ignored when packing the deployment ZIP; pass `--no-skill` to omit), and the standalone skill is versioned under `skills/siroq-mediation/SKILL.md`.
 - **Offline mediation testing (`siroq test`)**: execute YAML routes, JS scripts, and mocked external endpoints locally or in CI in milliseconds without NATS or Postgres.
 
 ```bash
+# Scaffold a new mediation bundle (templates: nats-js, minimal, timer, http-bridge)
+./bin/siroq init my-orders
+./bin/siroq init payments-bridge --template http-bridge
+./bin/siroq init --list-templates
+
+# Install or export the siroq-mediation AI skill for your coding agent
+./bin/siroq skill install --target all
+./bin/siroq skill install --target antigravity --global
+./bin/siroq skill export --out SKILL.md
+
 # Run offline integration tests on the sample YAML + JS bundle
 ./bin/siroq test ./examples/orders-js-logic
 

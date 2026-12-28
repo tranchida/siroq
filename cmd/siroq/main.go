@@ -24,6 +24,7 @@ import (
 	"github.com/tranchida/siroq/internal/ctl"
 	"github.com/tranchida/siroq/internal/engine"
 	"github.com/tranchida/siroq/internal/replay"
+	"github.com/tranchida/siroq/internal/scaffold"
 	"github.com/tranchida/siroq/internal/store"
 	"github.com/tranchida/siroq/internal/testrunner"
 )
@@ -54,6 +55,10 @@ func run(args []string) error {
 		return runGateway(args[1:])
 	case "ctl":
 		return runCtl(args[1:])
+	case "init":
+		return runInit(args[1:])
+	case "skill":
+		return runSkill(args[1:])
 	case "test":
 		return runTest(args[1:])
 	case "version", "--version", "-v":
@@ -1556,6 +1561,255 @@ func runTest(args []string) error {
 	return nil
 }
 
+func runInit(args []string) error {
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	tmpl := fs.String("template", scaffold.TemplateNATSJS, "Mediation template (nats-js, minimal, timer, http-bridge)")
+	dir := fs.String("dir", "", "Target directory (defaults to ./<name>, or current directory when name is '.')")
+	nameFlag := fs.String("name", "", "Explicit mediation name (useful when initializing '.')")
+	group := fs.String("group", "default", "Target engine group in mediation.yaml")
+	desc := fs.String("desc", "", "Optional mediation description")
+	noSkill := fs.Bool("no-skill", false, "Do not scaffold the embedded AI skill into .agents/skills/siroq-mediation/")
+	skillTarget := fs.String("skill-target", scaffold.SkillTargetAgents, "AI skill target when scaffolding (agents, claude, cursor, codex, antigravity, all)")
+	force := fs.Bool("force", false, "Overwrite existing files in target directory")
+	listTemplates := fs.Bool("list-templates", false, "List available mediation templates and exit")
+	fs.Usage = func() {
+		fmt.Fprint(os.Stderr, `Usage:
+  siroq init [flags] <name|.>
+
+Examples:
+  siroq init my-orders
+  siroq init my-orders --template http-bridge
+  siroq init . --template minimal
+  siroq init --list-templates
+
+Flags:
+`)
+		fs.PrintDefaults()
+	}
+
+	positional, err := parseInterspersedFlags(fs, args)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+
+	if *listTemplates {
+		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "TEMPLATE\tDESCRIPTION")
+		for _, t := range scaffold.Templates() {
+			fmt.Fprintf(tw, "%s\t%s\n", t.Name, t.Description)
+		}
+		return tw.Flush()
+	}
+
+	if len(positional) > 1 {
+		return errors.New("usage: siroq init [flags] <name|.>")
+	}
+
+	var medName, targetDir string
+	if len(positional) == 1 {
+		arg := strings.TrimSpace(positional[0])
+		if arg == "." {
+			targetDir = "."
+			if strings.TrimSpace(*nameFlag) != "" {
+				medName = *nameFlag
+			} else {
+				cwd, cwdErr := os.Getwd()
+				if cwdErr != nil {
+					return fmt.Errorf("resolving current working directory: %w", cwdErr)
+				}
+				medName = scaffold.SanitizeMediationName(filepath.Base(cwd))
+			}
+		} else {
+			medName = arg
+		}
+	} else if strings.TrimSpace(*nameFlag) != "" {
+		medName = *nameFlag
+	} else {
+		fs.Usage()
+		return errors.New("mediation name is required (e.g. 'siroq init my-orders' or 'siroq init .')")
+	}
+
+	if strings.TrimSpace(*dir) != "" {
+		targetDir = *dir
+	} else if targetDir == "" {
+		targetDir = medName
+	}
+
+	res, err := scaffold.Init(scaffold.InitOptions{
+		Name:         medName,
+		Dir:          targetDir,
+		Template:     *tmpl,
+		TargetGroup:  *group,
+		Description:  *desc,
+		IncludeSkill: !*noSkill,
+		SkillTarget:  *skillTarget,
+		Force:        *force,
+	})
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("Initialized Siroq mediation %q (template=%s) in %s\n\n", res.Name, res.Template, res.Dir)
+	fmt.Println("Created files:")
+	for _, f := range res.CreatedFiles {
+		fmt.Printf("  %s\n", f)
+	}
+	if len(res.SkillPaths) > 0 {
+		fmt.Printf("\nAI skill scaffolded (ignored automatically during ZIP packaging): %s\n", strings.Join(res.SkillPaths, ", "))
+	}
+
+	fmt.Println("\nNext steps:")
+	if res.Dir != "." {
+		fmt.Printf("  cd %s\n", res.Dir)
+	}
+	fmt.Println("  siroq test .")
+	if res.HasJS {
+		fmt.Println("  node --test scripts/*.test.mjs")
+	}
+	for _, prop := range res.RequiredProperties {
+		fmt.Printf("  siroq ctl config set --scope %s %s <value>\n", res.Name, prop)
+	}
+	for _, sec := range res.RequiredSecrets {
+		fmt.Printf("  siroq ctl config set --scope %s --secret %s <secret>\n", res.Name, sec)
+	}
+	fmt.Println("  siroq ctl validate .")
+	fmt.Println("  siroq ctl deploy --wait .")
+	return nil
+}
+
+func runSkill(args []string) error {
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+		printSkillUsage()
+		return nil
+	}
+
+	switch args[0] {
+	case "install":
+		fs := flag.NewFlagSet("skill install", flag.ContinueOnError)
+		target := fs.String("target", scaffold.SkillTargetAgents, "Agent target (agents, claude, cursor, codex, antigravity, all)")
+		global := fs.Bool("global", false, "Install into user home agent skills directory instead of project directory")
+		dir := fs.String("dir", ".", "Project root directory (ignored when --global is set)")
+		force := fs.Bool("force", false, "Overwrite existing SKILL.md")
+		positional, err := parseInterspersedFlags(fs, args[1:])
+		if err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
+			return err
+		}
+		if len(positional) > 0 {
+			return fmt.Errorf("unexpected arguments %v (usage: siroq skill install [--target agents|claude|cursor|codex|antigravity|all] [--global] [--dir .] [--force])", positional)
+		}
+		res, err := scaffold.InstallSkill(scaffold.SkillInstallOptions{
+			Target: *target,
+			Global: *global,
+			Dir:    *dir,
+			Force:  *force,
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Installed %s AI skill:\n", scaffold.SkillName)
+		for _, p := range res.Written {
+			fmt.Printf("  %s\n", p)
+		}
+		return nil
+
+	case "export":
+		fs := flag.NewFlagSet("skill export", flag.ContinueOnError)
+		outPath := fs.String("out", "", "Write SKILL.md to file path instead of stdout")
+		force := fs.Bool("force", false, "Overwrite output file if it already exists")
+		positional, err := parseInterspersedFlags(fs, args[1:])
+		if err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
+			return err
+		}
+		if len(positional) > 0 {
+			return fmt.Errorf("unexpected arguments %v (usage: siroq skill export [--out <path>] [--force])", positional)
+		}
+		content, err := scaffold.SkillContent()
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(*outPath) == "" {
+			_, err = os.Stdout.Write(content)
+			return err
+		}
+		if !*force {
+			if _, statErr := os.Stat(*outPath); statErr == nil {
+				return fmt.Errorf("file %s already exists; pass --force to overwrite", *outPath)
+			}
+		}
+		if err := os.MkdirAll(filepath.Dir(*outPath), 0o750); err != nil {
+			return fmt.Errorf("creating directory for %s: %w", *outPath, err)
+		}
+		if err := os.WriteFile(*outPath, content, 0o644); err != nil { // #nosec G306 -- exported skill markdown.
+			return fmt.Errorf("writing %s: %w", *outPath, err)
+		}
+		fmt.Printf("Exported %s skill to %s\n", scaffold.SkillName, *outPath)
+		return nil
+
+	case "targets":
+		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "TARGET\tPROJECT PATH\tGLOBAL PATH\tAGENT")
+		for _, t := range scaffold.SkillTargets() {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", t.Name, t.LocalPath, t.GlobalPath, t.Description)
+		}
+		return tw.Flush()
+
+	default:
+		printSkillUsage()
+		return fmt.Errorf("unknown skill subcommand %q", args[0])
+	}
+}
+
+func printSkillUsage() {
+	fmt.Print(`Usage:
+  siroq skill <subcommand> [flags]
+
+Subcommands:
+  install [--target agents|claude|cursor|codex|antigravity|all] [--global] [--dir .] [--force]
+          Install the embedded siroq-mediation AI skill (SKILL.md)
+  export [--out <path>] [--force]
+          Output the raw siroq-mediation SKILL.md to stdout or a file
+  targets
+          List supported AI agent targets and destination paths
+`)
+}
+
+// parseInterspersedFlags parses flags from args even when positional arguments
+// appear before flags (e.g. `siroq init my-orders --template timer`).
+func parseInterspersedFlags(fs *flag.FlagSet, args []string) ([]string, error) {
+	var positional []string
+	for i := 0; i < len(args); {
+		if args[i] == "--" {
+			positional = append(positional, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(args[i], "-") || args[i] == "-" {
+			positional = append(positional, args[i])
+			i++
+			continue
+		}
+		if err := fs.Parse(args[i:]); err != nil {
+			return nil, err
+		}
+		rest := fs.Args()
+		consumed := len(args[i:]) - len(rest)
+		if consumed > 0 && args[i+consumed-1] == "--" {
+			positional = append(positional, rest...)
+			break
+		}
+		i += consumed
+	}
+	return positional, nil
+}
+
 func printUsage() {
 	fmt.Print(`Siroq — Enterprise Service Bus in Go (powered by GoCamel & NATS JetStream)
 
@@ -1568,6 +1822,8 @@ Commands:
   engine         Start stateless GoCamel execution engine connected to NATS
   gateway        Start standalone gRPC + HTTP fallback SDK Gateway connected to NATS
   auditor        Start standalone JetStream-to-Store audit consumer and retention purger
+  init           Scaffold a new mediation project from a built-in template (with embedded AI skill)
+  skill          Install or export the siroq-mediation AI agent skill (SKILL.md)
   test           Run local offline mediation tests (tests/*.yaml) with mocked endpoints & JS scripts
   ctl            CLI to manage mediations, rollbacks, config/secrets, API keys, audit history, DLQ, and replays
   version        Print version information
