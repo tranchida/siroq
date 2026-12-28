@@ -4,14 +4,18 @@ import (
 	"strings"
 
 	"github.com/tranchida/gocamel"
+	"github.com/tranchida/gocamel/components/anthropic"
 	"github.com/tranchida/gocamel/components/cron"
 	"github.com/tranchida/gocamel/components/file"
 	"github.com/tranchida/gocamel/components/ftp"
 	"github.com/tranchida/gocamel/components/grpc"
+	"github.com/tranchida/gocamel/components/jev"
 	"github.com/tranchida/gocamel/components/kafka"
 	"github.com/tranchida/gocamel/components/mail"
 	"github.com/tranchida/gocamel/components/mongodb"
 	"github.com/tranchida/gocamel/components/nats"
+	"github.com/tranchida/gocamel/components/ollama"
+	"github.com/tranchida/gocamel/components/openai"
 	"github.com/tranchida/gocamel/components/redis"
 	"github.com/tranchida/gocamel/components/sftp"
 	"github.com/tranchida/gocamel/components/smb"
@@ -75,6 +79,10 @@ func RegisterComponents(ctx *gocamel.CamelContext, policy ComponentPolicy) {
 		{schemes: []string{"mongodb"}, build: func() gocamel.Component { return mongodb.NewMongoDBComponent() }},
 		{schemes: []string{"telegram"}, build: func() gocamel.Component { return telegram.NewTelegramComponent() }},
 		{schemes: []string{"webex"}, build: func() gocamel.Component { return webex.NewWebexComponent() }},
+		{schemes: []string{"anthropic"}, build: func() gocamel.Component { return anthropic.NewAnthropicComponent() }},
+		{schemes: []string{"openai"}, build: func() gocamel.Component { return openai.NewOpenAIComponent() }},
+		{schemes: []string{"ollama"}, build: func() gocamel.Component { return ollama.NewOllamaComponent() }},
+		{schemes: []string{"jev"}, build: func() gocamel.Component { return jev.NewJevComponent() }},
 	}
 
 	for _, c := range connectors {
