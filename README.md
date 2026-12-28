@@ -49,7 +49,20 @@ make build
 ./bin/siroq ctl dlq replay --header X-Valid=true --reason "fixed header" <seq>
 ./bin/siroq ctl replay --body '{"ok":true}' --replayed-by ops <exchange-id>
 ./bin/siroq ctl dlq purge --subject "siroq.dlq.orders.*"
+
+# Copy or move messages across JetStream queues/streams
+./bin/siroq ctl queue streams
+./bin/siroq ctl queue copy --from-stream SIROQ_DLQ --to siroq.msg.orders.retry <seq>
+./bin/siroq ctl queue move --from-stream SIROQ_DLQ --to siroq.msg.orders.in <seq>
 ```
+
+## Phase 3: Embedded Web Console (`templ` + HTMX)
+
+- **Single-Binary SSR UI (`http://127.0.0.1:8080/ui/`)**: server-rendered Go `templ` views + HTMX 2 + SSE + Alpine.js + Tailwind CSS embedded directly via `//go:embed` (zero Node.js dependency at `go build` time), featuring a default **Dark theme** with a persisted Light/Dark toggle.
+- **Real-Time Dashboard (`/ui/`)**: live SSE KPIs (connected engines, active routes, audited exchanges, DLQ depth), fleet overview, JetStream stream stats, and live recent audit feed.
+- **Mediations (`/ui/mediations`)**: server-rendered interactive SVG route graphs with `panzoom` & clickable node inspector, CodeMirror 6 YAML editor + embedded `scripts/*.js` editing, live dry-run validation, ZIP upload, version history, server-side version diff, and 1-click rollback.
+- **Audit Explorer & Queues/DLQ (`/ui/audit`, `/ui/dlq`)**: filterable audit table, slide-over detail drawer with input/output diff and `MessageHistory`, surgical payload edit & replay, universal JetStream stream message inspector, and **Copy / Move** across queues (`SIROQ_MSG`, `SIROQ_DLQ`, `SIROQ_AUDIT`, `SIROQ_EVENTS`).
+- **Engines Fleet & Config/Secrets (`/ui/engines`, `/ui/config`)**: live engine heartbeats with `LEADER`/`STANDBY` singleton badges, plus scoped properties and AES-256-GCM encrypted secrets management.
 
 ## Phase 4: gRPC SDK Gateway & Polyglot SDKs
 
