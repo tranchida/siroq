@@ -17,7 +17,7 @@ templ EnginesPage(data EnginesFleetData) {
 				</div>
 			</div>
 
-			<div hx-get="/ui/engines/list" hx-trigger="every 5s" hx-swap="innerHTML">
+			<div hx-get="/ui/engines/list" hx-trigger="every 5s [document.visibilityState === 'visible']" hx-swap="innerHTML">
 				@EnginesFleetPartial(data.Engines)
 			</div>
 		</div>
@@ -80,7 +80,7 @@ templ EnginesFleetPartial(engines []broker.EngineStatus) {
 													<span class="inline-block mr-1.5 mb-0.5 px-1.5 py-0.5 rounded bg-[#F6F7F9] border border-[#DCE1E7] text-[11px]">{ rID }</span>
 												}
 											</td>
-											<td class="px-4 py-2.5 font-mono text-[#B42318]">{ m.LastError }</td>
+											<td class="px-4 py-2.5 font-mono text-[#B42318] whitespace-pre-wrap break-words">{ m.LastError }</td>
 										</tr>
 									}
 								</tbody>

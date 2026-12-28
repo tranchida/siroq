@@ -102,10 +102,12 @@ func NewHandler(svc *controlplane.Service, brk *broker.Broker, version string, l
 
 	// Mediations, SVG Graph, CodeMirror YAML editor, Dry-run Validate, Versions & Diff
 	h.mux.HandleFunc("GET /ui/mediations", h.handleMediationsPage)
+	h.mux.HandleFunc("GET /ui/mediations/table", h.handleMediationsTable)
 	h.mux.HandleFunc("POST /ui/mediations/validate", h.handleValidateYAML)
 	h.mux.HandleFunc("POST /ui/mediations/deploy", h.handleDeployYAML)
 	h.mux.HandleFunc("POST /ui/mediations/deploy-zip", h.handleDeployZIP)
 	h.mux.HandleFunc("GET /ui/mediations/{name}", h.handleMediationDetail)
+	h.mux.HandleFunc("GET /ui/mediations/{name}/engines", h.handleMediationEnginesPartial)
 	h.mux.HandleFunc("GET /ui/mediations/{name}/node", h.handleMediationNodeInspect)
 	h.mux.HandleFunc("GET /ui/mediations/{name}/diff", h.handleMediationDiff)
 	h.mux.HandleFunc("POST /ui/mediations/{name}/start", h.handleMediationStart)
@@ -329,6 +331,38 @@ func (h *Handler) handleMediationsPage(w http.ResponseWriter, r *http.Request) {
 	}))
 }
 
+func (h *Handler) handleMediationsTable(w http.ResponseWriter, r *http.Request) {
+	items, err := h.loadMediationItems(r.Context())
+	if err != nil {
+		http.Error(w, "failed to list mediations: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	h.render(w, r, http.StatusOK, MediationsTableRefreshPartial(items))
+}
+
+func (h *Handler) loadMediationEngineStates(ctx context.Context, name string) []EngineMediationRow {
+	engines, _ := h.svc.ListEngines(ctx)
+	var engineRows []EngineMediationRow
+	for _, eng := range engines {
+		for _, ms := range eng.Mediations {
+			if ms.Name == name {
+				engineRows = append(engineRows, EngineMediationRow{
+					EngineID: eng.EngineID,
+					Group:    eng.Group,
+					State:    ms,
+				})
+			}
+		}
+	}
+	return engineRows
+}
+
+func (h *Handler) handleMediationEnginesPartial(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	engineRows := h.loadMediationEngineStates(r.Context(), name)
+	h.render(w, r, http.StatusOK, MediationEngineStatesPartial(engineRows))
+}
+
 func (h *Handler) handleMediationDetail(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	detail, err := h.svc.GetMediationBundle(r.Context(), name, "")
@@ -345,20 +379,7 @@ func (h *Handler) handleMediationDetail(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "failed to load versions: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	engines, _ := h.svc.ListEngines(r.Context())
-
-	var engineRows []EngineMediationRow
-	for _, eng := range engines {
-		for _, ms := range eng.Mediations {
-			if ms.Name == name {
-				engineRows = append(engineRows, EngineMediationRow{
-					EngineID: eng.EngineID,
-					Group:    eng.Group,
-					State:    ms,
-				})
-			}
-		}
-	}
+	engineRows := h.loadMediationEngineStates(r.Context(), name)
 
 	graphs := make([]RenderedRouteGraph, 0, len(detail.AllRoutes))
 	for i, rt := range detail.AllRoutes {
@@ -609,7 +630,7 @@ func (h *Handler) handleMediationStateChange(w http.ResponseWriter, r *http.Requ
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	h.render(w, r, http.StatusOK, MediationsTablePartial(items))
+	h.render(w, r, http.StatusOK, MediationsTableRefreshPartial(items))
 }
 
 func (h *Handler) handleMediationRollback(w http.ResponseWriter, r *http.Request) {
@@ -644,7 +665,7 @@ func (h *Handler) handleMediationDelete(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	h.render(w, r, http.StatusOK, MediationsTablePartial(items))
+	h.render(w, r, http.StatusOK, MediationsTableRefreshPartial(items))
 }
 
 // --- Audit Explorer & Replay ---
@@ -937,19 +958,24 @@ func (h *Handler) buildTransferTargetSuggestions(ctx context.Context, msg *broke
 	return out
 }
 
-func (h *Handler) handleStreamsTable(w http.ResponseWriter, r *http.Request) {
-	streamName := strings.TrimSpace(r.URL.Query().Get("stream"))
-	if streamName == "" {
-		streamName = broker.StreamDLQ
-	}
-	subject := strings.TrimSpace(r.URL.Query().Get("subject"))
+func (h *Handler) renderStreamsTableRefresh(w http.ResponseWriter, r *http.Request, streamName, subject string, alert *ActionAlert) {
+	streams, _ := h.svc.ListStreams(r.Context())
 	var msgs []broker.DLQMessage
 	if streamName == broker.StreamDLQ {
 		msgs, _ = h.svc.ListDLQ(r.Context(), subject, 100)
 	} else {
 		msgs, _ = h.svc.ListStreamMessages(r.Context(), streamName, subject, 50)
 	}
-	h.render(w, r, http.StatusOK, DLQTablePartial(streamName, subject, msgs, nil))
+	h.render(w, r, http.StatusOK, DLQStreamsRefreshPartial(streams, streamName, subject, msgs, alert))
+}
+
+func (h *Handler) handleStreamsTable(w http.ResponseWriter, r *http.Request) {
+	streamName := strings.TrimSpace(r.URL.Query().Get("stream"))
+	if streamName == "" {
+		streamName = broker.StreamDLQ
+	}
+	subject := strings.TrimSpace(r.URL.Query().Get("subject"))
+	h.renderStreamsTableRefresh(w, r, streamName, subject, nil)
 }
 
 func (h *Handler) handleStreamMessageCopy(w http.ResponseWriter, r *http.Request) {
@@ -1032,13 +1058,7 @@ func (h *Handler) handleStreamMessageDelete(w http.ResponseWriter, r *http.Reque
 		writeHXToast(w, "ok", fmt.Sprintf("Message %s #%d supprimé", streamName, seq))
 		alert = ActionAlert{Kind: "ok", Title: "Supprimé", Message: fmt.Sprintf("Message %s #%d supprimé.", streamName, seq)}
 	}
-	var msgs []broker.DLQMessage
-	if streamName == broker.StreamDLQ {
-		msgs, _ = h.svc.ListDLQ(r.Context(), subject, 100)
-	} else {
-		msgs, _ = h.svc.ListStreamMessages(r.Context(), streamName, subject, 50)
-	}
-	h.render(w, r, http.StatusOK, DLQTablePartial(streamName, subject, msgs, &alert))
+	h.renderStreamsTableRefresh(w, r, streamName, subject, &alert)
 }
 
 func (h *Handler) handleDLQReplay(w http.ResponseWriter, r *http.Request) {
@@ -1086,8 +1106,7 @@ func (h *Handler) handleDLQReplay(w http.ResponseWriter, r *http.Request) {
 
 	if r.URL.Query().Get("refresh") == "table" {
 		subject := r.URL.Query().Get("subject")
-		msgs, _ := h.svc.ListDLQ(r.Context(), subject, 100)
-		h.render(w, r, http.StatusOK, DLQTablePartial(broker.StreamDLQ, subject, msgs, &alert))
+		h.renderStreamsTableRefresh(w, r, broker.StreamDLQ, subject, &alert)
 		return
 	}
 	h.render(w, r, http.StatusOK, ActionAlertPartial(alert))
@@ -1119,8 +1138,7 @@ func (h *Handler) handleDLQReplayBatch(w http.ResponseWriter, r *http.Request) {
 			Message: fmt.Sprintf("%d traités : %d réussis, %d en échec.", res.Attempted, res.Succeeded, res.Failed),
 		}
 	}
-	msgs, _ := h.svc.ListDLQ(r.Context(), subject, 100)
-	h.render(w, r, http.StatusOK, DLQTablePartial(broker.StreamDLQ, subject, msgs, &alert))
+	h.renderStreamsTableRefresh(w, r, broker.StreamDLQ, subject, &alert)
 }
 
 func (h *Handler) handleDLQDelete(w http.ResponseWriter, r *http.Request) {
@@ -1138,8 +1156,7 @@ func (h *Handler) handleDLQDelete(w http.ResponseWriter, r *http.Request) {
 		writeHXToast(w, "ok", fmt.Sprintf("Message DLQ #%d supprimé", seq))
 		alert = ActionAlert{Kind: "ok", Title: "Supprimé", Message: fmt.Sprintf("Message DLQ #%d supprimé.", seq)}
 	}
-	msgs, _ := h.svc.ListDLQ(r.Context(), subject, 100)
-	h.render(w, r, http.StatusOK, DLQTablePartial(broker.StreamDLQ, subject, msgs, &alert))
+	h.renderStreamsTableRefresh(w, r, broker.StreamDLQ, subject, &alert)
 }
 
 func (h *Handler) handleDLQPurge(w http.ResponseWriter, r *http.Request) {
@@ -1153,8 +1170,7 @@ func (h *Handler) handleDLQPurge(w http.ResponseWriter, r *http.Request) {
 		writeHXToast(w, "ok", "DLQ purgée")
 		alert = ActionAlert{Kind: "ok", Title: "DLQ purgée", Message: "Tous les messages correspondants ont été supprimés."}
 	}
-	msgs, _ := h.svc.ListDLQ(r.Context(), subject, 100)
-	h.render(w, r, http.StatusOK, DLQTablePartial(broker.StreamDLQ, subject, msgs, &alert))
+	h.renderStreamsTableRefresh(w, r, broker.StreamDLQ, subject, &alert)
 }
 
 // --- Engines Fleet ---

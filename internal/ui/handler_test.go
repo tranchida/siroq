@@ -236,10 +236,18 @@ spec:
 
 	waitForEngineMediation(t, eng, "orders-ui", "1.0.0")
 
-	// 5. Inspect mediation detail page (SVG route graph + clickable node inspector).
+	// 5. Inspect mediation list auto-refresh partial & detail page (SVG route graph + live engines + node inspector).
+	tableHTML := mustGetHTML(t, client, ts.URL+"/ui/mediations/table")
+	if !strings.Contains(tableHTML, "orders-ui") || !strings.Contains(tableHTML, `id="mediations-count" hx-swap-oob="true"`) {
+		t.Fatalf("mediations table partial missing mediation row or OOB count: %s", tableHTML)
+	}
 	detailHTML := mustGetHTML(t, client, ts.URL+"/ui/mediations/orders-ui")
 	if !strings.Contains(detailHTML, "<svg ") || !strings.Contains(detailHTML, "orders-process") {
 		t.Fatalf("mediation detail page missing SVG route graph")
+	}
+	medEnginesHTML := mustGetHTML(t, client, ts.URL+"/ui/mediations/orders-ui/engines")
+	if !strings.Contains(medEnginesHTML, "ui-e2e-engine") || !strings.Contains(medEnginesHTML, "RUNNING") {
+		t.Fatalf("mediation live engines partial missing engine state: %s", medEnginesHTML)
 	}
 	nodeHTML := mustGetHTML(t, client, ts.URL+"/ui/mediations/orders-ui/node?route=orders-process&node=from-0")
 	if !strings.Contains(nodeHTML, "orders-process") || !strings.Contains(nodeHTML, "siroq.msg.orders.ui") {
@@ -315,10 +323,14 @@ spec:
 		t.Fatal("timed out waiting for replayed OK child exchange and REPLAYED original status")
 	}
 
-	// 9. Inspect Queues & DLQ page and Engines Fleet page.
+	// 9. Inspect Queues & DLQ page, auto-refresh partial, and Engines Fleet page.
 	dlqHTML := mustGetHTML(t, client, ts.URL+"/ui/dlq")
 	if !strings.Contains(dlqHTML, "SIROQ_DLQ") || !strings.Contains(dlqHTML, "orders-ui") {
 		t.Fatalf("DLQ page missing SIROQ_DLQ message")
+	}
+	streamsTableHTML := mustGetHTML(t, client, ts.URL+"/ui/streams/table?stream=SIROQ_DLQ")
+	if !strings.Contains(streamsTableHTML, "orders-ui") || !strings.Contains(streamsTableHTML, `id="dlq-streams-summary" hx-swap-oob="innerHTML"`) {
+		t.Fatalf("streams table partial missing DLQ row or OOB summary strip: %s", streamsTableHTML)
 	}
 
 	// 10. Copy and Move a DLQ message to SIROQ_MSG via the Web Console endpoints.

@@ -11,27 +11,8 @@ templ DLQPage(data DLQExplorerData) {
 	@Layout(data.Meta) {
 		<div class="space-y-5">
 			<!-- JetStream Streams Summary Strip -->
-			<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-				for _, st := range data.Streams {
-					<a
-						href={ templ.SafeURL("/ui/dlq?stream=" + url.QueryEscape(st.Name)) }
-						class={ "siroq-panel p-3.5 block transition-colors hover:border-[#C45A11]",
-							templ.KV("border-[#C45A11] bg-[#FDF3EC]/40", data.SelectedStream == st.Name) }
-					>
-						<div class="flex items-center justify-between gap-2">
-							<span class="font-mono text-xs font-semibold text-[#12171D]">{ st.Name }</span>
-							<span class="font-mono text-[11px] text-[#576371]">{ intStr(st.Consumers) } conso.</span>
-						</div>
-						<div class="mt-2 flex items-baseline justify-between tabular-nums">
-							<span class={ "text-xl font-semibold",
-								templ.KV("text-[#B54708]", st.Name == broker.StreamDLQ && st.Messages > 0),
-								templ.KV("text-[#12171D]", !(st.Name == broker.StreamDLQ && st.Messages > 0)) }>
-								{ uint64Str(st.Messages) }
-							</span>
-							<span class="font-mono text-[11px] text-[#576371]">{ FormatBytes(st.Bytes) }</span>
-						</div>
-					</a>
-				}
+			<div id="dlq-streams-summary">
+				@DLQStreamsSummaryStrip(data.Streams, data.SelectedStream)
 			</div>
 
 			<!-- Filter & Bulk DLQ Operations -->
@@ -50,8 +31,9 @@ templ DLQPage(data DLQExplorerData) {
 						<button type="submit" class="siroq-btn-secondary px-2.5 py-1 text-xs">Filtrer</button>
 					</form>
 
-					if data.SelectedStream == broker.StreamDLQ {
-						<div class="flex flex-wrap items-center gap-2">
+					<div class="flex flex-wrap items-center gap-2">
+						<span class="text-[11px] font-mono text-[#576371]">Auto · 5s</span>
+						if data.SelectedStream == broker.StreamDLQ {
 							<button
 								type="button"
 								hx-post="/ui/dlq/replay-batch"
@@ -74,14 +56,14 @@ templ DLQPage(data DLQExplorerData) {
 							>
 								Purger DLQ
 							</button>
-						</div>
-					}
+						}
+					</div>
 				</div>
 
 				<div
 					id="dlq-table-region"
 					hx-get={ "/ui/streams/table?stream=" + url.QueryEscape(data.SelectedStream) + "&subject=" + url.QueryEscape(data.SubjectFilter) }
-					hx-trigger="siroqRefreshQueues from:body"
+					hx-trigger="siroqRefreshQueues from:body, every 5s [document.visibilityState === 'visible']"
 					hx-swap="innerHTML"
 				>
 					@DLQTablePartial(data.SelectedStream, data.SubjectFilter, data.Messages, nil)
@@ -89,6 +71,38 @@ templ DLQPage(data DLQExplorerData) {
 			</section>
 		</div>
 	}
+}
+
+templ DLQStreamsSummaryStrip(streams []broker.StreamInfo, selectedStream string) {
+	<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+		for _, st := range streams {
+			<a
+				href={ templ.SafeURL("/ui/dlq?stream=" + url.QueryEscape(st.Name)) }
+				class={ "siroq-panel p-3.5 block transition-colors hover:border-[#C45A11]",
+					templ.KV("border-[#C45A11] bg-[#FDF3EC]/40", selectedStream == st.Name) }
+			>
+				<div class="flex items-center justify-between gap-2">
+					<span class="font-mono text-xs font-semibold text-[#12171D]">{ st.Name }</span>
+					<span class="font-mono text-[11px] text-[#576371]">{ intStr(st.Consumers) } conso.</span>
+				</div>
+				<div class="mt-2 flex items-baseline justify-between tabular-nums">
+					<span class={ "text-xl font-semibold",
+						templ.KV("text-[#B54708]", st.Name == broker.StreamDLQ && st.Messages > 0),
+						templ.KV("text-[#12171D]", !(st.Name == broker.StreamDLQ && st.Messages > 0)) }>
+						{ uint64Str(st.Messages) }
+					</span>
+					<span class="font-mono text-[11px] text-[#576371]">{ FormatBytes(st.Bytes) }</span>
+				</div>
+			</a>
+		}
+	</div>
+}
+
+templ DLQStreamsRefreshPartial(streams []broker.StreamInfo, streamName, subjectFilter string, messages []broker.DLQMessage, alert *ActionAlert) {
+	@DLQTablePartial(streamName, subjectFilter, messages, alert)
+	<div id="dlq-streams-summary" hx-swap-oob="innerHTML">
+		@DLQStreamsSummaryStrip(streams, streamName)
+	</div>
 }
 
 templ DLQTablePartial(streamName, subjectFilter string, messages []broker.DLQMessage, alert *ActionAlert) {
