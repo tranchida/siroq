@@ -1,0 +1,17 @@
+apiVersion: siroq/v1
+kind: Mediation
+metadata:
+  name: orders-js-logic
+  version: 1.0.0
+  description: "Exemple de médiation avec logique métier JS embarquée (goja) et tests locaux"
+spec:
+  targetGroup: default
+  requiredProperties:
+    - vat.rate
+  audit:
+    level: FULL
+    retentionDays: 30
+    maskHeaders:
+      - Authorization
+    maskJsonPaths:
+      - "$.customer.iban"

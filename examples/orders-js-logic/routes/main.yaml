@@ -1,0 +1,15 @@
+- route:
+    id: process-order
+    from:
+      uri: "nats-js:siroq.msg.orders.in?durable=orders-js-worker"
+      steps:
+        - process:
+            ref: "script:enrich"
+        - choice:
+            when:
+              - simple: "${header.X-Order-Tier} == 'VIP'"
+                steps:
+                  - to: "nats-js:siroq.msg.orders.vip"
+            otherwise:
+              steps:
+                - to: "nats-js:siroq.msg.orders.standard"

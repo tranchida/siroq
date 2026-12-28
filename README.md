@@ -81,6 +81,19 @@ make build
   - Distributed 5-role stack (NATS JetStream + PostgreSQL 17 + Control Plane + 2 Engines + Gateway + Auditor): `docker compose -f deploy/docker-compose.yml up -d`
   - Kubernetes Kustomize manifests + Prometheus `ServiceMonitor`: `deploy/k8s/`
 
+## Embedded JavaScript Business Logic (`goja`) & Local Testing (`siroq test`)
+
+- **Dynamic JS Processors (no Siroq recompilation)**: place sandboxed ES module or CommonJS files under `scripts/*.js` inside your mediation bundle and reference them from YAML routes via `process: { ref: "script:enrich" }`. Scripts are compiled, validated on `siroq ctl validate`, hot-reloaded with the bundle ZIP, protected by a strict CPU timeout, and editable/diffable in the Web Console.
+- **Offline Mediation Test Runner (`siroq test`)**: run end-to-end route tests locally (and in CI) without NATS or external infrastructure by declaring `tests/*.test.yaml` suites with endpoint mocks and JSON/header assertions:
+
+```bash
+# Run offline mediation integration tests (YAML + JS scripts + mocked endpoints)
+./bin/siroq test ./examples/orders-js-logic
+
+# Run pure JavaScript unit tests on the script directly
+node --test ./examples/orders-js-logic/scripts/enrich.test.mjs
+```
+
 ## Development
 
 ```bash

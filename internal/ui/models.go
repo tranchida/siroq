@@ -58,6 +58,7 @@ type MediationDetailData struct {
 	EngineStates []EngineMediationRow
 	ManifestYAML string
 	RouteFiles   []controlplane.RouteFileGraph
+	ScriptFiles  []controlplane.ScriptFileSource
 	DiffFrom     string
 	DiffTo       string
 	DiffLines    []DiffLine

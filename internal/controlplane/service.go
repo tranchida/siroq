@@ -129,13 +129,20 @@ type RouteFileGraph struct {
 	Graph *yamldsl.Graph `json:"graph"`
 }
 
+// ScriptFileSource holds a JavaScript processor source file embedded in a bundle.
+type ScriptFileSource struct {
+	File   string `json:"file"`
+	Source string `json:"source"`
+}
+
 // MediationBundleDetail holds the parsed bundle contents and route graphs for a mediation version.
 type MediationBundleDetail struct {
-	Mediation   store.Mediation        `json:"mediation"`
+	Mediation   store.Mediation      `json:"mediation"`
 	Version     store.MediationVersion `json:"version"`
-	Bundle      *bundle.Bundle         `json:"-"`
-	RouteFiles  []RouteFileGraph       `json:"routeFiles"`
-	AllRoutes   []*yamldsl.RouteSpec   `json:"allRoutes"`
+	Bundle      *bundle.Bundle       `json:"-"`
+	RouteFiles  []RouteFileGraph     `json:"routeFiles"`
+	ScriptFiles []ScriptFileSource   `json:"scriptFiles,omitempty"`
+	AllRoutes   []*yamldsl.RouteSpec `json:"allRoutes"`
 }
 
 // SyncAllToBroker re-publishes persisted configuration and active mediations into NATS KV.
@@ -602,12 +609,23 @@ func (s *Service) GetMediationBundle(ctx context.Context, name, version string) 
 		allRoutes = append(allRoutes, graph.Routes...)
 	}
 
+	scriptMap := parsed.ScriptFiles()
+	scriptNames := parsed.SortedScriptNames()
+	scriptFiles := make([]ScriptFileSource, 0, len(scriptNames))
+	for _, sf := range scriptNames {
+		scriptFiles = append(scriptFiles, ScriptFileSource{
+			File:   sf,
+			Source: string(scriptMap[sf]),
+		})
+	}
+
 	return &MediationBundleDetail{
-		Mediation:  *med,
-		Version:    *ver,
-		Bundle:     parsed,
-		RouteFiles: routeFiles,
-		AllRoutes:  allRoutes,
+		Mediation:   *med,
+		Version:     *ver,
+		Bundle:      parsed,
+		RouteFiles:  routeFiles,
+		ScriptFiles: scriptFiles,
+		AllRoutes:   allRoutes,
 	}, nil
 }
 

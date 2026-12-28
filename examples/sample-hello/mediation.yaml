@@ -1,0 +1,10 @@
+apiVersion: siroq/v1
+kind: Mediation
+metadata:
+  name: sample-hello
+  version: 1.0.0
+  description: "Reads messages from sample-in, replaces the body with 'Hello World', and writes to sample-out"
+spec:
+  targetGroup: default
+  audit:
+    level: FULL

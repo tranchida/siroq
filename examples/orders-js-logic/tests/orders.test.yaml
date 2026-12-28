@@ -1,0 +1,61 @@
+props:
+  vat.rate: "0.20"
+
+mocks:
+  "nats-js:siroq.msg.orders.vip": capture
+  "nats-js:siroq.msg.orders.standard": capture
+
+cases:
+  - name: "VIP order computes totals and routes to orders.vip"
+    route: process-order
+    input:
+      headers:
+        X-Tenant: "acme"
+      body: '{"items":[{"qty":2,"price":600}]}'
+    expect:
+      status: OK
+      headers:
+        X-Order-Tier: "VIP"
+      json:
+        totalHT: 1200
+        totalTTC: 1440
+        tier: "VIP"
+      outputs:
+        - endpoint: "nats-js:siroq.msg.orders.vip"
+          count: 1
+          headers:
+            X-Order-Tier: "VIP"
+          json:
+            totalTTC: 1440
+        - endpoint: "nats-js:siroq.msg.orders.standard"
+          count: 0
+
+  - name: "Standard order routes to orders.standard"
+    route: process-order
+    input:
+      body: '{"items":[{"qty":1,"price":50}]}'
+    expect:
+      status: OK
+      headers:
+        X-Order-Tier: "STD"
+      outputs:
+        - endpoint: "nats-js:siroq.msg.orders.standard"
+          count: 1
+          json:
+            totalHT: 50
+            totalTTC: 60
+        - endpoint: "nats-js:siroq.msg.orders.vip"
+          count: 0
+
+  - name: "Empty order raises validation error"
+    route: process-order
+    input:
+      body: '{"items":[]}'
+    expect:
+      status: ERROR
+      errorContains: "at least one item"
+      outputs:
+        - endpoint: "nats-js:siroq.msg.orders.vip"
+          count: 0
+        - endpoint: "nats-js:siroq.msg.orders.standard"
+          count: 0

@@ -1,0 +1,8 @@
+- route:
+    id: sample-in-to-out
+    from:
+      uri: "nats-js:siroq.msg.sample-in?stream=SIROQ_MSG&durable=sample-hello-in&maxDeliver=3&dlqSubject=siroq.dlq.sample-hello.sample-in-to-out&dlqStream=SIROQ_DLQ"
+      steps:
+        - setBody:
+            constant: "Hello World"
+        - to: "nats-js:siroq.msg.sample-out?stream=SIROQ_MSG"

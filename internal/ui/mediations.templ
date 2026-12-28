@@ -386,6 +386,16 @@ templ MediationDetailPage(data MediationDetailData) {
 									<div class="siroq-cm-host" data-cm-target={ fmt.Sprintf("edit-route-%d", idx) } data-cm-mode="yaml"></div>
 								</div>
 							}
+							for idx, sf := range data.ScriptFiles {
+								<div class="space-y-1.5 pt-2 border-t border-[#DCE1E7]">
+									<div class="flex items-center justify-between">
+										<label for={ fmt.Sprintf("edit-script-%d", idx) } class="block text-xs font-medium text-[#12171D] font-mono">{ sf.File }</label>
+										<span class="px-1.5 py-0.5 rounded bg-[#EFF2F5] font-mono text-[10px] text-[#576371]">JS (goja)</span>
+										<input type="hidden" name="script_filename" value={ sf.File }/>
+									</div>
+									<textarea id={ fmt.Sprintf("edit-script-%d", idx) } name="script_source" rows="12" class="w-full font-mono text-xs p-2.5 border border-[#DCE1E7] rounded bg-[#FAFBFD]">{ sf.Source }</textarea>
+								</div>
+							}
 						</div>
 					</div>
 

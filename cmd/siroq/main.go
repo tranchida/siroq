@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/tranchida/siroq/internal/engine"
 	"github.com/tranchida/siroq/internal/replay"
 	"github.com/tranchida/siroq/internal/store"
+	"github.com/tranchida/siroq/internal/testrunner"
 )
 
 func main() {
@@ -52,6 +54,8 @@ func run(args []string) error {
 		return runGateway(args[1:])
 	case "ctl":
 		return runCtl(args[1:])
+	case "test":
+		return runTest(args[1:])
 	case "version", "--version", "-v":
 		fmt.Printf("siroq %s\n", app.Version)
 		return nil
@@ -449,6 +453,9 @@ func runCtl(args []string) error {
 
 	case "alerts":
 		return runAlertsCtl(ctx, client, rest[1:])
+
+	case "test":
+		return runTest(rest[1:])
 
 	default:
 		printCtlUsage()
@@ -1350,6 +1357,66 @@ func loadSavedToken() string {
 	return strings.TrimSpace(string(b))
 }
 
+func runTest(args []string) error {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	fileFilter := fs.String("file", "", "Optional test suite file filter (e.g. orders.test.yaml)")
+	jsonOut := fs.Bool("json", false, "Emit machine-readable JSON test report")
+	allowExec := fs.Bool("allow-exec", false, "Enable gocamel exec: component during local tests")
+	verbose := fs.Bool("verbose", false, "Show script console logs during test execution")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New("usage: siroq test [--file <suite.yaml>] [--json] [--verbose] <bundle-dir-or-zip>")
+	}
+
+	var logger *slog.Logger
+	if *verbose {
+		logger = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	report, err := testrunner.RunPath(ctx, fs.Arg(0), testrunner.RunOptions{
+		FileFilter: *fileFilter,
+		Policy:     engine.ComponentPolicy{AllowExec: *allowExec},
+		Logger:     logger,
+	})
+	if err != nil {
+		return err
+	}
+
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(report); err != nil {
+			return err
+		}
+	} else {
+		fmt.Printf("Testing mediation %s@%s\n", report.Mediation, report.Version)
+		for _, sr := range report.Suites {
+			fmt.Printf("\nSuite %s (%v)\n", sr.File, sr.Duration.Round(time.Millisecond))
+			for _, cr := range sr.Cases {
+				mark := "PASS"
+				if !cr.Passed {
+					mark = "FAIL"
+				}
+				fmt.Printf("  [%s] %s (route=%s, %v)\n", mark, cr.Name, cr.Route, cr.Duration.Round(time.Millisecond))
+				for _, f := range cr.Failures {
+					fmt.Printf("        - %s\n", f)
+				}
+			}
+		}
+		fmt.Printf("\nSummary: %d passed, %d failed (%v)\n", report.Passed, report.Failed, report.Duration.Round(time.Millisecond))
+	}
+
+	if !report.OK() {
+		return fmt.Errorf("%d test case(s) failed", report.Failed)
+	}
+	return nil
+}
+
 func printUsage() {
 	fmt.Print(`Siroq — Enterprise Service Bus in Go (powered by GoCamel & NATS JetStream)
 
@@ -1362,6 +1429,7 @@ Commands:
   engine         Start stateless GoCamel execution engine connected to NATS
   gateway        Start standalone gRPC + HTTP fallback SDK Gateway connected to NATS
   auditor        Start standalone JetStream-to-Store audit consumer and retention purger
+  test           Run local offline mediation tests (tests/*.yaml) with mocked endpoints & JS scripts
   ctl            CLI to manage mediations, rollbacks, config/secrets, API keys, audit history, DLQ, and replays
   version        Print version information
 `)

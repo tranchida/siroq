@@ -377,6 +377,7 @@ func (h *Handler) handleMediationDetail(w http.ResponseWriter, r *http.Request) 
 		EngineStates: engineRows,
 		ManifestYAML: string(detail.Bundle.ManifestYAML),
 		RouteFiles:   detail.RouteFiles,
+		ScriptFiles:  detail.ScriptFiles,
 		DiffFrom:     diffFrom,
 		DiffTo:       diffTo,
 		DiffLines:    diffLines,
@@ -445,6 +446,11 @@ func serializeBundleForDiff(d *controlplane.MediationBundleDetail) string {
 		sb.WriteString(strings.TrimRight(rf.YAML, "\n"))
 		sb.WriteString("\n")
 	}
+	for _, sf := range d.ScriptFiles {
+		sb.WriteString("\n// === " + sf.File + " ===\n")
+		sb.WriteString(strings.TrimRight(sf.Source, "\n"))
+		sb.WriteString("\n")
+	}
 	return sb.String()
 }
 
@@ -476,6 +482,22 @@ func parseBundleFormFiles(r *http.Request) (map[string][]byte, error) {
 			fname = "routes/" + strings.TrimLeft(fname, "/")
 		}
 		files[fname] = []byte(content)
+	}
+
+	scriptNames := r.Form["script_filename"]
+	scriptSources := r.Form["script_source"]
+	for i, src := range scriptSources {
+		if strings.TrimSpace(src) == "" {
+			continue
+		}
+		sname := fmt.Sprintf("scripts/script-%d.js", i+1)
+		if i < len(scriptNames) && strings.TrimSpace(scriptNames[i]) != "" {
+			sname = strings.TrimSpace(scriptNames[i])
+		}
+		if !strings.HasPrefix(sname, "scripts/") {
+			sname = "scripts/" + strings.TrimLeft(sname, "/")
+		}
+		files[sname] = []byte(src)
 	}
 	return files, nil
 }

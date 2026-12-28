@@ -135,7 +135,7 @@ func PackDirectory(dir string) (*Bundle, error) {
 			return walkErr
 		}
 		if d.IsDir() {
-			if strings.HasPrefix(d.Name(), ".") && p != dir {
+			if (strings.HasPrefix(d.Name(), ".") && p != dir) || d.Name() == "node_modules" {
 				return filepath.SkipDir
 			}
 			return nil
@@ -311,6 +311,73 @@ func (b *Bundle) SortedRouteNames() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// ScriptFiles returns runnable JavaScript processor files under scripts/ (excluding *.test.js / *.spec.js).
+func (b *Bundle) ScriptFiles() map[string][]byte {
+	out := make(map[string][]byte)
+	for rel, data := range b.Resources {
+		if IsScriptFile(rel) {
+			out[rel] = data
+		}
+	}
+	return out
+}
+
+// SortedScriptNames returns runnable script paths under scripts/ in deterministic order.
+func (b *Bundle) SortedScriptNames() []string {
+	scripts := b.ScriptFiles()
+	names := make([]string, 0, len(scripts))
+	for name := range scripts {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// TestFiles returns local mediation test suites under tests/*.yaml or tests/*.yml.
+func (b *Bundle) TestFiles() map[string][]byte {
+	out := make(map[string][]byte)
+	for rel, data := range b.Resources {
+		if IsTestFile(rel) {
+			out[rel] = data
+		}
+	}
+	return out
+}
+
+// SortedTestNames returns test suite paths under tests/ in deterministic order.
+func (b *Bundle) SortedTestNames() []string {
+	tests := b.TestFiles()
+	names := make([]string, 0, len(tests))
+	for name := range tests {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// IsScriptFile reports whether a bundle-relative path is a runnable JS processor under scripts/.
+func IsScriptFile(cleanName string) bool {
+	if !strings.HasPrefix(cleanName, "scripts/") {
+		return false
+	}
+	lower := strings.ToLower(cleanName)
+	if strings.HasSuffix(lower, ".test.js") || strings.HasSuffix(lower, ".spec.js") ||
+		strings.HasSuffix(lower, ".test.mjs") || strings.HasSuffix(lower, ".spec.mjs") {
+		return false
+	}
+	ext := strings.ToLower(path.Ext(cleanName))
+	return ext == ".js" || ext == ".mjs"
+}
+
+// IsTestFile reports whether a bundle-relative path is a YAML mediation test suite under tests/.
+func IsTestFile(cleanName string) bool {
+	if !strings.HasPrefix(cleanName, "tests/") {
+		return false
+	}
+	ext := strings.ToLower(path.Ext(cleanName))
+	return ext == ".yaml" || ext == ".yml"
 }
 
 func isRouteFile(cleanName string) bool {

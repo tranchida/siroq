@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	"github.com/tranchida/siroq/internal/bundle"
 	"github.com/tranchida/siroq/internal/crypto"
 	"github.com/tranchida/siroq/internal/observability"
+	"github.com/tranchida/siroq/internal/scripting"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -897,6 +899,9 @@ func buildBundleContext(
 
 	camelCtx := gocamel.NewCamelContext()
 	RegisterComponents(camelCtx, policy)
+	if err := RegisterBundleScripts(camelCtx, b, lookup, seal, logger); err != nil {
+		return nil, nil, nil, false, err
+	}
 	if brk != nil && brk.Conn() != nil {
 		for _, scheme := range []string{"nats", "nats-js"} {
 			if comp, err := camelCtx.GetComponent(scheme); err == nil {
@@ -924,6 +929,13 @@ func buildBundleContext(
 			for _, spec := range g.Routes {
 				if spec != nil && spec.ID != "" {
 					fromByID[spec.ID] = spec.From.URI
+				}
+			}
+			for _, bean := range g.ReferencedBeans {
+				if bean.Kind == "process" {
+					if _, exists := camelCtx.GetComponentRegistry().Lookup(bean.Name); !exists {
+						return nil, nil, nil, false, fmt.Errorf("%s: referenced processor %q not found in bundle scripts or registry", rf.name, bean.Name)
+					}
 				}
 			}
 		}
@@ -966,6 +978,93 @@ func buildBundleContext(
 	}
 
 	return camelCtx, routeIDs, masker, isSingletonBundle(b, graphs), nil
+}
+
+// RegisterBundleScripts compiles all JavaScript processor files under scripts/
+// in b and binds them into camelCtx's registry as "script:<relPath>",
+// "script:<name>.js", and (when unambiguous) "script:<name>".
+func RegisterBundleScripts(
+	camelCtx *gocamel.CamelContext,
+	b *bundle.Bundle,
+	lookup ConfigLookup,
+	seal *crypto.Seal,
+	logger *slog.Logger,
+) error {
+	scriptNames := b.SortedScriptNames()
+	if len(scriptNames) == 0 {
+		return nil
+	}
+
+	medName := b.Manifest.Metadata.Name
+	allowedSecrets := make(map[string]struct{}, len(b.Manifest.Spec.RequiredSecrets))
+	for _, sec := range b.Manifest.Spec.RequiredSecrets {
+		allowedSecrets[sec] = struct{}{}
+	}
+
+	propResolver := func(key string) (string, bool) {
+		val, err := resolveValue(medName, "prop", key, lookup, seal)
+		if err != nil {
+			return "", false
+		}
+		return val, true
+	}
+	secretResolver := func(key string) (string, bool) {
+		if _, ok := allowedSecrets[key]; !ok {
+			return "", false
+		}
+		val, err := resolveValue(medName, "secret", key, lookup, seal)
+		if err != nil {
+			return "", false
+		}
+		return val, true
+	}
+
+	// Count short basenames so we only bind unambiguous "script:<stem>" aliases.
+	stemCounts := make(map[string]int, len(scriptNames))
+	for _, rel := range scriptNames {
+		base := path.Base(rel)
+		stem := strings.TrimSuffix(base, path.Ext(base))
+		stemCounts[stem]++
+	}
+
+	scripts := b.ScriptFiles()
+	reg := camelCtx.GetComponentRegistry()
+	for _, rel := range scriptNames {
+		proc, err := scripting.CompileJS(rel, string(scripts[rel]), scripting.Options{
+			Mediation:      medName,
+			PropResolver:   propResolver,
+			SecretResolver: secretResolver,
+			Logger:         logger,
+		})
+		if err != nil {
+			return err
+		}
+
+		reg.Bind("script:"+rel, proc)
+		trimmed := strings.TrimPrefix(rel, "scripts/")
+		reg.Bind("script:"+trimmed, proc)
+		trimmedNoExt := strings.TrimSuffix(trimmed, path.Ext(trimmed))
+		reg.Bind("script:"+trimmedNoExt, proc)
+
+		base := path.Base(rel)
+		stem := strings.TrimSuffix(base, path.Ext(base))
+		if stemCounts[stem] == 1 {
+			reg.Bind("script:"+stem, proc)
+		}
+	}
+	return nil
+}
+
+// ResolveBundlePlaceholders expands {{prop:...}}, {{secret:...}}, and {{bundle.dir}}
+// in rawYAML using lookup and seal (used by the offline mediation test runner).
+func ResolveBundlePlaceholders(
+	medName, workDir string,
+	rawYAML []byte,
+	lookup ConfigLookup,
+	seal *crypto.Seal,
+) ([]byte, error) {
+	out, _, err := resolvePlaceholders(medName, workDir, rawYAML, lookup, seal)
+	return out, err
 }
 
 // validateYAMLComponentPolicy inspects all endpoint URIs declared in a YAML
