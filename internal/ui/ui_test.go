@@ -2,11 +2,14 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	yamldsl "github.com/tranchida/gocamel/dsl/yaml"
+	"github.com/tranchida/siroq/internal/controlplane"
+	"github.com/tranchida/siroq/internal/store"
 )
 
 func TestRenderRouteGraph(t *testing.T) {
@@ -140,5 +143,36 @@ func TestWriteSSEEvent(t *testing.T) {
 	}
 	if !rec.Flushed {
 		t.Fatal("expected SSE response to be flushed")
+	}
+}
+
+func TestMediationDetailPageRendersJSEditorHost(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	err := MediationDetailPage(MediationDetailData{
+		Meta: PageMeta{Title: "orders", ActiveNav: "mediations"},
+		Mediation: store.Mediation{
+			Name:          "orders",
+			ActiveVersion: "1.0.0",
+			Status:        "DEPLOYED",
+		},
+		ScriptFiles: []controlplane.ScriptFileSource{
+			{
+				File:   "scripts/enrich.js",
+				Source: "export default function(exchange) { return exchange; }",
+			},
+		},
+	}).Render(context.Background(), &buf)
+	if err != nil {
+		t.Fatalf("MediationDetailPage().Render() error = %v", err)
+	}
+
+	html := buf.String()
+	if !strings.Contains(html, `data-cm-target="edit-script-0"`) {
+		t.Fatalf("expected CodeMirror host targeting edit-script-0")
+	}
+	if !strings.Contains(html, `data-cm-mode="javascript"`) {
+		t.Fatalf("expected CodeMirror javascript mode on script editor host")
 	}
 }

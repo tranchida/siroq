@@ -394,6 +394,7 @@ templ MediationDetailPage(data MediationDetailData) {
 										<input type="hidden" name="script_filename" value={ sf.File }/>
 									</div>
 									<textarea id={ fmt.Sprintf("edit-script-%d", idx) } name="script_source" rows="12" class="w-full font-mono text-xs p-2.5 border border-[#DCE1E7] rounded bg-[#FAFBFD]">{ sf.Source }</textarea>
+									<div class="siroq-cm-host" data-cm-target={ fmt.Sprintf("edit-script-%d", idx) } data-cm-mode="javascript"></div>
 								</div>
 							}
 						</div>

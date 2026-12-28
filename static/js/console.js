@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  // Mount CodeMirror 6 YAML/JSON editors bound to hidden/synced <textarea> elements.
+  // Mount CodeMirror 6 YAML/JSON/JavaScript editors bound to hidden/synced <textarea> elements.
   function initCodeMirrorEditors(root) {
     if (!window.SiroqEditor || typeof window.SiroqEditor.mount !== "function") {
       return;
