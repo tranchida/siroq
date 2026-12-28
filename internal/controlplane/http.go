@@ -46,6 +46,15 @@ type DLQPurgeInput struct {
 	Subject string `json:"subject,omitempty"`
 }
 
+// StreamTransferInput is the HTTP request DTO for copying or moving a stream message.
+type StreamTransferInput struct {
+	TargetSubject      string            `json:"targetSubject"`
+	Reason             string            `json:"reason,omitempty"`
+	OverrideHeaders    map[string]string `json:"overrideHeaders,omitempty"`
+	OverrideBody       *string           `json:"overrideBody,omitempty"`
+	OverrideBodyBase64 string            `json:"overrideBodyBase64,omitempty"`
+}
+
 // HTTPHandler exposes the Control Plane REST API (/api/v1/...).
 type HTTPHandler struct {
 	svc     *Service
@@ -118,6 +127,13 @@ func NewHTTPHandler(svc *Service, version string, logger *slog.Logger) *HTTPHand
 	h.mux.HandleFunc("POST /api/v1/dlq/replay-batch", h.handleReplayDLQBatch)
 	h.mux.HandleFunc("DELETE /api/v1/dlq/{seq}", h.handleDeleteDLQ)
 	h.mux.HandleFunc("POST /api/v1/dlq/purge", h.handlePurgeDLQ)
+
+	h.mux.HandleFunc("GET /api/v1/streams", h.handleListStreams)
+	h.mux.HandleFunc("GET /api/v1/streams/{stream}/messages", h.handleListStreamMessages)
+	h.mux.HandleFunc("GET /api/v1/streams/{stream}/messages/{seq}", h.handleGetStreamMessage)
+	h.mux.HandleFunc("DELETE /api/v1/streams/{stream}/messages/{seq}", h.handleDeleteStreamMessage)
+	h.mux.HandleFunc("POST /api/v1/streams/{stream}/messages/{seq}/copy", h.handleCopyStreamMessage)
+	h.mux.HandleFunc("POST /api/v1/streams/{stream}/messages/{seq}/move", h.handleMoveStreamMessage)
 
 	return h
 }
@@ -572,6 +588,108 @@ func (h *HTTPHandler) handlePurgeDLQ(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *HTTPHandler) handleListStreams(w http.ResponseWriter, r *http.Request) {
+	streams, err := h.svc.ListStreams(r.Context())
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"streams": streams})
+}
+
+func (h *HTTPHandler) handleListStreamMessages(w http.ResponseWriter, r *http.Request) {
+	streamName := r.PathValue("stream")
+	q := r.URL.Query()
+	subject := q.Get("subject")
+	var limit int
+	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
+		n, err := strconv.Atoi(rawLimit)
+		if err != nil || n < 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid 'limit' parameter"})
+			return
+		}
+		limit = n
+	}
+	msgs, err := h.svc.ListStreamMessages(r.Context(), streamName, subject, limit)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs})
+}
+
+func (h *HTTPHandler) handleGetStreamMessage(w http.ResponseWriter, r *http.Request) {
+	streamName := r.PathValue("stream")
+	seq, err := parseDLQSeq(r.PathValue("seq"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	msg, err := h.svc.GetStreamMessage(r.Context(), streamName, seq)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, msg)
+}
+
+func (h *HTTPHandler) handleDeleteStreamMessage(w http.ResponseWriter, r *http.Request) {
+	streamName := r.PathValue("stream")
+	seq, err := parseDLQSeq(r.PathValue("seq"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := h.svc.DeleteStreamMessage(r.Context(), streamName, seq); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *HTTPHandler) handleCopyStreamMessage(w http.ResponseWriter, r *http.Request) {
+	h.handleTransferStreamMessage(w, r, false)
+}
+
+func (h *HTTPHandler) handleMoveStreamMessage(w http.ResponseWriter, r *http.Request) {
+	h.handleTransferStreamMessage(w, r, true)
+}
+
+func (h *HTTPHandler) handleTransferStreamMessage(w http.ResponseWriter, r *http.Request, move bool) {
+	streamName := r.PathValue("stream")
+	seq, err := parseDLQSeq(r.PathValue("seq"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	var input StreamTransferInput
+	if err := decodeJSONBody(w, r, &input); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	overrideBody, hasOverrideBody, err := resolveOverrideBody(input.OverrideBody, input.OverrideBodyBase64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	res, err := h.svc.TransferStreamMessage(r.Context(), broker.TransferMessageRequest{
+		SourceStream:    streamName,
+		Sequence:        seq,
+		TargetSubject:   input.TargetSubject,
+		Move:            move,
+		Actor:           actorFromRequest(r, "cli"),
+		Reason:          input.Reason,
+		OverrideHeaders: input.OverrideHeaders,
+		OverrideBody:    overrideBody,
+		HasOverrideBody: hasOverrideBody,
+	})
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (h *HTTPHandler) handleAuthLogin(w http.ResponseWriter, r *http.Request) {

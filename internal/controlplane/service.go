@@ -543,6 +543,59 @@ func (s *Service) ListStreamMessages(ctx context.Context, streamName, subject st
 	return s.broker.ListStreamMessages(ctx, streamName, subject, limit)
 }
 
+// GetStreamMessage retrieves a single message from any JetStream stream by sequence.
+func (s *Service) GetStreamMessage(ctx context.Context, streamName string, seq uint64) (*broker.DLQMessage, error) {
+	if strings.TrimSpace(streamName) == "" {
+		return nil, fmt.Errorf("%w: stream name is required", ErrValidation)
+	}
+	if seq == 0 {
+		return nil, fmt.Errorf("%w: sequence must be greater than zero", ErrValidation)
+	}
+	return s.broker.GetStreamMessage(ctx, streamName, seq)
+}
+
+// DeleteStreamMessage removes a single message from any JetStream stream by sequence.
+func (s *Service) DeleteStreamMessage(ctx context.Context, streamName string, seq uint64) error {
+	if strings.TrimSpace(streamName) == "" {
+		return fmt.Errorf("%w: stream name is required", ErrValidation)
+	}
+	if seq == 0 {
+		return fmt.Errorf("%w: sequence must be greater than zero", ErrValidation)
+	}
+	return s.broker.DeleteStreamMessage(ctx, streamName, seq)
+}
+
+// TransferStreamMessage copies or moves a message between JetStream streams/queues.
+func (s *Service) TransferStreamMessage(ctx context.Context, req broker.TransferMessageRequest) (*broker.TransferMessageResult, error) {
+	if strings.TrimSpace(req.SourceStream) == "" {
+		return nil, fmt.Errorf("%w: source stream is required", ErrValidation)
+	}
+	if req.Sequence == 0 {
+		return nil, fmt.Errorf("%w: sequence must be greater than zero", ErrValidation)
+	}
+	req.TargetSubject = strings.TrimSpace(req.TargetSubject)
+	if req.TargetSubject == "" {
+		return nil, fmt.Errorf("%w: target subject is required", ErrValidation)
+	}
+	res, err := s.broker.TransferStreamMessage(ctx, req)
+	if err != nil {
+		if strings.Contains(err.Error(), "invalid target subject") {
+			return nil, fmt.Errorf("%w: %v", ErrValidation, err)
+		}
+		return nil, err
+	}
+	s.logger.Info("stream message transferred",
+		"mode", res.Mode,
+		"sourceStream", res.SourceStream,
+		"sourceSeq", res.SourceSeq,
+		"targetStream", res.TargetStream,
+		"targetSubject", res.TargetSubject,
+		"targetSeq", res.TargetSeq,
+		"actor", req.Actor,
+	)
+	return res, nil
+}
+
 // AuditStats returns total and per-status counts of persisted audit exchanges.
 func (s *Service) AuditStats(ctx context.Context) (*AuditStats, error) {
 	all, err := s.store.QueryAuditExchanges(ctx, store.AuditFilter{Limit: 1})

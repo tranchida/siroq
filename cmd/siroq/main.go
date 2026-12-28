@@ -442,6 +442,9 @@ func runCtl(args []string) error {
 	case "dlq":
 		return runDLQCtl(ctx, client, rest[1:])
 
+	case "queue":
+		return runQueueCtl(ctx, client, rest[1:])
+
 	case "apikey":
 		return runAPIKeyCtl(ctx, client, rest[1:])
 
@@ -971,6 +974,142 @@ func runDLQCtl(ctx context.Context, client *ctl.Client, args []string) error {
 	}
 }
 
+func runQueueCtl(ctx context.Context, client *ctl.Client, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: siroq ctl queue <streams|list|get|copy|move|delete> ...")
+	}
+	switch args[0] {
+	case "streams":
+		streams, err := client.ListStreams(ctx)
+		if err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "STREAM\tMESSAGES\tBYTES\tCONSUMERS\tSUBJECTS")
+		for _, s := range streams {
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%s\n", s.Name, s.Messages, s.Bytes, s.Consumers, strings.Join(s.Subjects, ","))
+		}
+		return tw.Flush()
+
+	case "list":
+		qfs := flag.NewFlagSet("queue list", flag.ContinueOnError)
+		stream := qfs.String("stream", broker.StreamMessages, "JetStream stream name (SIROQ_MSG, SIROQ_DLQ, SIROQ_AUDIT, SIROQ_EVENTS)")
+		subject := qfs.String("subject", "", "Optional NATS subject filter")
+		limit := qfs.Int("limit", 50, "Maximum messages to list")
+		if err := qfs.Parse(args[1:]); err != nil {
+			return err
+		}
+		msgs, err := client.ListStreamMessages(ctx, *stream, *subject, *limit)
+		if err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "SEQ\tTIMESTAMP\tSUBJECT\tSIZE\tPREVIEW")
+		for _, m := range msgs {
+			fmt.Fprintf(tw, "%d\t%s\t%s\t%d\t%s\n", m.Sequence, m.Timestamp.Format(time.RFC3339), m.Subject, m.BodySize, truncateText(string(m.Body), 60))
+		}
+		return tw.Flush()
+
+	case "get":
+		qfs := flag.NewFlagSet("queue get", flag.ContinueOnError)
+		stream := qfs.String("stream", broker.StreamMessages, "JetStream stream name")
+		if err := qfs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if qfs.NArg() != 1 {
+			return errors.New("usage: siroq ctl queue get [--stream SIROQ_MSG] <seq>")
+		}
+		seq, err := strconv.ParseUint(qfs.Arg(0), 10, 64)
+		if err != nil || seq == 0 {
+			return fmt.Errorf("invalid sequence %q", qfs.Arg(0))
+		}
+		msg, err := client.GetStreamMessage(ctx, *stream, seq)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Stream:   %s\nSequence: %d\nSubject:  %s\nTime:     %s\n", *stream, msg.Sequence, msg.Subject, msg.Timestamp.Format(time.RFC3339Nano))
+		if len(msg.Headers) > 0 {
+			fmt.Printf("Headers:  %v\n", msg.Headers)
+		}
+		fmt.Printf("Body (%d bytes):\n%s\n", msg.BodySize, string(msg.Body))
+		return nil
+
+	case "copy", "move":
+		mode := args[0]
+		qfs := flag.NewFlagSet("queue "+mode, flag.ContinueOnError)
+		fromStream := qfs.String("from-stream", broker.StreamDLQ, "Source JetStream stream name")
+		toSubject := qfs.String("to", "", "Target NATS queue subject (e.g. siroq.msg.orders.in)")
+		reason := qfs.String("reason", "", "Optional audit reason for transfer")
+		body := qfs.String("body", "", "Optional override payload body")
+		var headers headerSliceFlag
+		qfs.Var(&headers, "header", "Optional override header K=V (repeatable)")
+		if err := qfs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if qfs.NArg() != 1 || strings.TrimSpace(*toSubject) == "" {
+			return fmt.Errorf("usage: siroq ctl queue %s --from-stream <STREAM> --to <subject> [--reason ...] <seq>", mode)
+		}
+		seq, err := strconv.ParseUint(qfs.Arg(0), 10, 64)
+		if err != nil || seq == 0 {
+			return fmt.Errorf("invalid sequence %q", qfs.Arg(0))
+		}
+		overrideHeaders, err := parseHeaderPairs(headers)
+		if err != nil {
+			return err
+		}
+		bodySet := false
+		qfs.Visit(func(f *flag.Flag) {
+			if f.Name == "body" {
+				bodySet = true
+			}
+		})
+		input := controlplane.StreamTransferInput{
+			TargetSubject:   *toSubject,
+			Reason:          *reason,
+			OverrideHeaders: overrideHeaders,
+		}
+		if bodySet {
+			b := *body
+			input.OverrideBody = &b
+		}
+		var res *broker.TransferMessageResult
+		if mode == "move" {
+			res, err = client.MoveStreamMessage(ctx, *fromStream, seq, input)
+		} else {
+			res, err = client.CopyStreamMessage(ctx, *fromStream, seq, input)
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%s %s#%d (%s) -> %s#%d (%s) [deletedSource=%v]\n",
+			strings.ToUpper(res.Mode), res.SourceStream, res.SourceSeq, res.SourceSubject,
+			res.TargetStream, res.TargetSeq, res.TargetSubject, res.DeletedSource)
+		return nil
+
+	case "delete":
+		qfs := flag.NewFlagSet("queue delete", flag.ContinueOnError)
+		stream := qfs.String("stream", broker.StreamMessages, "JetStream stream name")
+		if err := qfs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if qfs.NArg() != 1 {
+			return errors.New("usage: siroq ctl queue delete --stream <STREAM> <seq>")
+		}
+		seq, err := strconv.ParseUint(qfs.Arg(0), 10, 64)
+		if err != nil || seq == 0 {
+			return fmt.Errorf("invalid sequence %q", qfs.Arg(0))
+		}
+		if err := client.DeleteStreamMessage(ctx, *stream, seq); err != nil {
+			return err
+		}
+		fmt.Printf("Deleted %s#%d\n", *stream, seq)
+		return nil
+
+	default:
+		return fmt.Errorf("unknown queue subcommand %q", args[0])
+	}
+}
+
 type headerSliceFlag []string
 
 func (h *headerSliceFlag) String() string {
@@ -1461,6 +1600,7 @@ Subcommands:
   dlq replay-batch [flags]                Replay matching dead-lettered messages
   dlq delete <seq>                        Delete a dead-lettered message
   dlq purge [--subject s]                 Purge dead-lettered messages
+  queue <streams|list|get|copy|move|delete> Inspect, copy, or move messages across JetStream queues
   apikey <create|list|revoke>             Manage SDK Gateway API keys
   login --username u --password p         Authenticate and store JWT locally
   users <list|create|delete>              Manage Control Plane RBAC users

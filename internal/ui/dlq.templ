@@ -78,7 +78,12 @@ templ DLQPage(data DLQExplorerData) {
 					}
 				</div>
 
-				<div id="dlq-table-region">
+				<div
+					id="dlq-table-region"
+					hx-get={ "/ui/streams/table?stream=" + url.QueryEscape(data.SelectedStream) + "&subject=" + url.QueryEscape(data.SubjectFilter) }
+					hx-trigger="siroqRefreshQueues from:body"
+					hx-swap="innerHTML"
+				>
 					@DLQTablePartial(data.SelectedStream, data.SubjectFilter, data.Messages, nil)
 				</div>
 			</section>
@@ -130,18 +135,19 @@ templ DLQTablePartial(streamName, subjectFilter string, messages []broker.DLQMes
 							</td>
 							<td class="px-3 py-2.5 font-mono text-right text-[#576371] whitespace-nowrap">{ FormatBytes(uint64(max(msg.BodySize, 0))) }</td>
 							<td class="px-4 py-2.5 text-right whitespace-nowrap space-x-1.5">
+								<button
+									type="button"
+									hx-get={ fmt.Sprintf("/ui/streams/%s/%d?subject=%s", url.PathEscape(streamName), msg.Sequence, url.QueryEscape(subjectFilter)) }
+									hx-target="#inspector-drawer-body"
+									hx-swap="innerHTML"
+									@click="$dispatch('siroq-open-drawer', { title: $el.dataset.stream + ' #' + $el.dataset.seq })"
+									data-stream={ streamName }
+									data-seq={ uint64Str(msg.Sequence) }
+									class="siroq-btn-secondary px-2 py-1 text-[11px]"
+								>
+									Inspecter
+								</button>
 								if streamName == broker.StreamDLQ {
-									<button
-										type="button"
-										hx-get={ fmt.Sprintf("/ui/dlq/%d", msg.Sequence) }
-										hx-target="#inspector-drawer-body"
-										hx-swap="innerHTML"
-										@click="$dispatch('siroq-open-drawer', { title: 'Message DLQ #' + $el.dataset.seq })"
-										data-seq={ uint64Str(msg.Sequence) }
-										class="siroq-btn-secondary px-2 py-1 text-[11px]"
-									>
-										Inspecter
-									</button>
 									<button
 										type="button"
 										hx-post={ fmt.Sprintf("/ui/dlq/%d/replay?refresh=table&subject=%s", msg.Sequence, url.QueryEscape(subjectFilter)) }
@@ -151,18 +157,18 @@ templ DLQTablePartial(streamName, subjectFilter string, messages []broker.DLQMes
 									>
 										Rejouer
 									</button>
+								}
+								if streamName == broker.StreamDLQ || streamName == broker.StreamMessages {
 									<button
 										type="button"
-										hx-delete={ fmt.Sprintf("/ui/dlq/%d?subject=%s", msg.Sequence, url.QueryEscape(subjectFilter)) }
-										hx-confirm={ fmt.Sprintf("Supprimer le message DLQ #%d ?", msg.Sequence) }
+										hx-delete={ fmt.Sprintf("/ui/streams/%s/%d?subject=%s", url.PathEscape(streamName), msg.Sequence, url.QueryEscape(subjectFilter)) }
+										hx-confirm={ fmt.Sprintf("Supprimer le message %s #%d ?", streamName, msg.Sequence) }
 										hx-target="#dlq-table-region"
 										hx-swap="innerHTML"
 										class="siroq-btn-danger px-2 py-1 text-[11px]"
 									>
 										Supprimer
 									</button>
-								} else {
-									<span class="font-mono text-[11px] text-[#576371]">{ shortID(string(msg.Body)) }</span>
 								}
 							</td>
 						</tr>
@@ -176,18 +182,24 @@ templ DLQTablePartial(streamName, subjectFilter string, messages []broker.DLQMes
 templ DLQDetailPartial(d DLQDetailData) {
 	<div class="space-y-4 text-xs">
 		<div class="flex items-center justify-between gap-2">
-			<div class="flex items-center gap-2">
-				@StatusBadge("DLQ")
-				<span class="font-mono font-semibold text-[#12171D]">#{ uint64Str(d.Message.Sequence) } · { d.Message.Subject }</span>
+			<div class="flex items-center gap-2 min-w-0">
+				if d.StreamName == broker.StreamDLQ {
+					@StatusBadge("DLQ")
+				} else {
+					<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium font-mono badge-replayed">{ d.StreamName }</span>
+				}
+				<span class="font-mono font-semibold text-[#12171D] truncate">#{ uint64Str(d.Message.Sequence) } · { d.Message.Subject }</span>
 			</div>
-			<span class="font-mono text-[#576371]">{ FormatTimestamp(d.Message.Timestamp) }</span>
+			<span class="font-mono text-[#576371] shrink-0">{ FormatTimestamp(d.Message.Timestamp) }</span>
 		</div>
 
 		<div class="siroq-panel divide-y divide-[#DCE1E7]">
-			<div class="px-3.5 py-2 flex justify-between gap-4">
-				<span class="text-[#576371]">Médiation / Route</span>
-				<span class="font-mono text-[#12171D]">{ d.Message.MediationName } / { d.Message.RouteID }</span>
-			</div>
+			if d.Message.MediationName != "" || d.Message.RouteID != "" {
+				<div class="px-3.5 py-2 flex justify-between gap-4">
+					<span class="text-[#576371]">Médiation / Route</span>
+					<span class="font-mono text-[#12171D]">{ d.Message.MediationName } / { d.Message.RouteID }</span>
+				</div>
+			}
 			if d.Message.ExchangeID != "" {
 				<div class="px-3.5 py-2 flex justify-between gap-4">
 					<span class="text-[#576371]">Échange audité d'origine</span>
@@ -223,43 +235,136 @@ templ DLQDetailPartial(d DLQDetailData) {
 			</div>
 		}
 
-		@headersTable("Headers du message DLQ", d.Headers)
+		@headersTable("Headers du message", d.Headers)
 
+		<!-- Payload preview (non-DLQ streams) -->
+		if d.StreamName != broker.StreamDLQ {
+			<div class="siroq-panel overflow-hidden">
+				<div class="px-3.5 py-2 border-b border-[#DCE1E7] bg-[#FAFBFD] flex items-center justify-between">
+					<span class="font-semibold text-[#12171D]">Payload ({ d.BodyKind })</span>
+					<span class="font-mono text-[#576371]">{ FormatBytes(uint64(max(d.Message.BodySize, 0))) }</span>
+				</div>
+				<pre class="p-3.5 font-mono text-[11.5px] overflow-x-auto max-h-64 whitespace-pre-wrap break-words text-[#12171D]">{ d.BodyFormatted }</pre>
+			</div>
+		}
+
+		<!-- Copy / Move between Queues -->
 		<form
-			hx-post={ fmt.Sprintf("/ui/dlq/%d/replay", d.Message.Sequence) }
-			hx-target="#dlq-drawer-replay-feedback"
-			hx-swap="innerHTML"
+			id="queue-transfer-form"
 			class="siroq-panel p-4 space-y-3"
 		>
-			<div class="font-semibold text-[#12171D]">Éditer et rejouer depuis la DLQ</div>
-			<div class="space-y-1">
-				<label for="dlq-replay-body" class="block text-[#576371]">Payload ({ d.BodyKind }, { FormatBytes(uint64(max(d.Message.BodySize, 0))) })</label>
-				<textarea
-					id="dlq-replay-body"
-					name="override_body"
-					rows="8"
-					class="w-full font-mono text-xs p-2.5 border border-[#DCE1E7] rounded bg-[#FFFFFF]"
-				>{ d.BodyRaw }</textarea>
-				<input type="hidden" name="use_override_body" value="1"/>
+			<div>
+				<div class="font-semibold text-[#12171D]">Copier ou déplacer vers une autre queue</div>
+				<p class="text-[11px] text-[#576371] mt-0.5">
+					Publie le message vers le sujet JetStream cible (<code class="font-mono">siroq.msg.*</code> ou <code class="font-mono">siroq.dlq.*</code>).
+					En mode <strong>Déplacer</strong>, la source est supprimée uniquement après acquittement JetStream.
+				</p>
 			</div>
 			<div class="space-y-1">
-				<label for="dlq-replay-reason" class="block text-[#576371]">Motif du rejeu</label>
+				<label for="transfer-target-subject" class="block text-[#576371]">Sujet / Queue cible</label>
 				<input
-					id="dlq-replay-reason"
+					id="transfer-target-subject"
+					type="text"
+					name="target_subject"
+					list="transfer-target-suggestions"
+					value={ d.DefaultTarget }
+					required
+					placeholder="ex. siroq.msg.orders.in"
+					class="w-full px-2.5 py-1.5 border border-[#DCE1E7] rounded bg-[#FFFFFF] font-mono"
+				/>
+				<datalist id="transfer-target-suggestions">
+					for _, sug := range d.SuggestedTargets {
+						<option value={ sug }></option>
+					}
+				</datalist>
+			</div>
+			<div class="space-y-1">
+				<label for="transfer-reason" class="block text-[#576371]">Motif (optionnel)</label>
+				<input
+					id="transfer-reason"
 					type="text"
 					name="reason"
-					placeholder="Rejeu DLQ depuis la console"
+					placeholder="ex. redirection vers queue de rattrapage"
 					class="w-full px-2.5 py-1.5 border border-[#DCE1E7] rounded bg-[#FFFFFF]"
 				/>
 			</div>
-			<label class="inline-flex items-center gap-2 text-[#12171D]">
-				<input type="checkbox" name="delete_on_success" value="1" checked class="rounded border-[#C2CBD5]"/>
-				Supprimer automatiquement de la DLQ si le rejeu réussit
-			</label>
-			<div>
-				<button type="submit" class="siroq-btn-primary px-3.5 py-1.5 text-xs">Rejouer ce message</button>
+			<details class="border border-[#DCE1E7] rounded p-2.5 bg-[#FAFBFD]">
+				<summary class="cursor-pointer font-medium text-[#576371]">Modifier le payload avant transfert (optionnel)</summary>
+				<div class="mt-2 space-y-1.5">
+					<label class="inline-flex items-center gap-2 text-[#12171D]">
+						<input type="checkbox" name="use_override_body" value="1" class="rounded border-[#C2CBD5]"/>
+						Remplacer le payload par le contenu ci-dessous
+					</label>
+					<textarea
+						name="override_body"
+						rows="6"
+						class="w-full font-mono text-xs p-2 border border-[#DCE1E7] rounded bg-[#FFFFFF]"
+					>{ d.BodyRaw }</textarea>
+				</div>
+			</details>
+			<div class="flex flex-wrap items-center gap-2 pt-1">
+				<button
+					type="button"
+					hx-post={ fmt.Sprintf("/ui/streams/%s/%d/copy", url.PathEscape(d.StreamName), d.Message.Sequence) }
+					hx-include="#queue-transfer-form"
+					hx-target="#queue-transfer-feedback"
+					hx-swap="innerHTML"
+					class="siroq-btn-secondary px-3 py-1.5 text-xs"
+				>
+					Copier vers cette queue
+				</button>
+				<button
+					type="button"
+					hx-post={ fmt.Sprintf("/ui/streams/%s/%d/move", url.PathEscape(d.StreamName), d.Message.Sequence) }
+					hx-include="#queue-transfer-form"
+					hx-target="#queue-transfer-feedback"
+					hx-swap="innerHTML"
+					hx-confirm={ fmt.Sprintf("Déplacer le message %s #%d ? Il sera supprimé de %s après publication.", d.StreamName, d.Message.Sequence, d.StreamName) }
+					class="siroq-btn-primary px-3 py-1.5 text-xs"
+				>
+					Déplacer vers cette queue
+				</button>
 			</div>
-			<div id="dlq-drawer-replay-feedback"></div>
+			<div id="queue-transfer-feedback"></div>
 		</form>
+
+		if d.StreamName == broker.StreamDLQ {
+			<form
+				hx-post={ fmt.Sprintf("/ui/dlq/%d/replay", d.Message.Sequence) }
+				hx-target="#dlq-drawer-replay-feedback"
+				hx-swap="innerHTML"
+				class="siroq-panel p-4 space-y-3"
+			>
+				<div class="font-semibold text-[#12171D]">Éditer et rejouer depuis la DLQ</div>
+				<div class="space-y-1">
+					<label for="dlq-replay-body" class="block text-[#576371]">Payload ({ d.BodyKind }, { FormatBytes(uint64(max(d.Message.BodySize, 0))) })</label>
+					<textarea
+						id="dlq-replay-body"
+						name="override_body"
+						rows="8"
+						class="w-full font-mono text-xs p-2.5 border border-[#DCE1E7] rounded bg-[#FFFFFF]"
+					>{ d.BodyRaw }</textarea>
+					<input type="hidden" name="use_override_body" value="1"/>
+				</div>
+				<div class="space-y-1">
+					<label for="dlq-replay-reason" class="block text-[#576371]">Motif du rejeu</label>
+					<input
+						id="dlq-replay-reason"
+						type="text"
+						name="reason"
+						placeholder="Rejeu DLQ depuis la console"
+						class="w-full px-2.5 py-1.5 border border-[#DCE1E7] rounded bg-[#FFFFFF]"
+					/>
+				</div>
+				<label class="inline-flex items-center gap-2 text-[#12171D]">
+					<input type="checkbox" name="delete_on_success" value="1" checked class="rounded border-[#C2CBD5]"/>
+					Supprimer automatiquement de la DLQ si le rejeu réussit
+				</label>
+				<div>
+					<button type="submit" class="siroq-btn-primary px-3.5 py-1.5 text-xs">Rejouer ce message</button>
+				</div>
+				<div id="dlq-drawer-replay-feedback"></div>
+			</form>
+		}
 	</div>
 }

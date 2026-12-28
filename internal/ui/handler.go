@@ -119,13 +119,18 @@ func NewHandler(svc *controlplane.Service, brk *broker.Broker, version string, l
 	h.mux.HandleFunc("GET /ui/audit/{id}", h.handleAuditDetail)
 	h.mux.HandleFunc("POST /ui/audit/{id}/replay", h.handleAuditReplay)
 
-	// Queues & DLQ Inspector
+	// Queues & DLQ Inspector (inspect, replay, copy/move, delete across streams)
 	h.mux.HandleFunc("GET /ui/dlq", h.handleDLQPage)
 	h.mux.HandleFunc("GET /ui/dlq/{seq}", h.handleDLQDetail)
 	h.mux.HandleFunc("POST /ui/dlq/{seq}/replay", h.handleDLQReplay)
 	h.mux.HandleFunc("POST /ui/dlq/replay-batch", h.handleDLQReplayBatch)
 	h.mux.HandleFunc("DELETE /ui/dlq/{seq}", h.handleDLQDelete)
 	h.mux.HandleFunc("POST /ui/dlq/purge", h.handleDLQPurge)
+	h.mux.HandleFunc("GET /ui/streams/table", h.handleStreamsTable)
+	h.mux.HandleFunc("GET /ui/streams/{stream}/{seq}", h.handleStreamMessageDetail)
+	h.mux.HandleFunc("POST /ui/streams/{stream}/{seq}/copy", h.handleStreamMessageCopy)
+	h.mux.HandleFunc("POST /ui/streams/{stream}/{seq}/move", h.handleStreamMessageMove)
+	h.mux.HandleFunc("DELETE /ui/streams/{stream}/{seq}", h.handleStreamMessageDelete)
 
 	// Engines Fleet
 	h.mux.HandleFunc("GET /ui/engines", h.handleEnginesPage)
@@ -851,24 +856,189 @@ func (h *Handler) handleDLQPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleDLQDetail(w http.ResponseWriter, r *http.Request) {
+	h.renderStreamMessageDetail(w, r, broker.StreamDLQ)
+}
+
+func (h *Handler) handleStreamMessageDetail(w http.ResponseWriter, r *http.Request) {
+	streamName := strings.TrimSpace(r.PathValue("stream"))
+	if streamName == "" {
+		streamName = broker.StreamDLQ
+	}
+	h.renderStreamMessageDetail(w, r, streamName)
+}
+
+func (h *Handler) renderStreamMessageDetail(w http.ResponseWriter, r *http.Request, streamName string) {
 	seq, err := strconv.ParseUint(r.PathValue("seq"), 10, 64)
 	if err != nil || seq == 0 {
-		h.render(w, r, http.StatusBadRequest, ActionAlertPartial(ActionAlert{Kind: "error", Title: "Séquence invalide", Message: "Numéro de séquence DLQ invalide."}))
+		h.render(w, r, http.StatusBadRequest, ActionAlertPartial(ActionAlert{Kind: "error", Title: "Séquence invalide", Message: "Numéro de séquence invalide."}))
 		return
 	}
-	msg, err := h.svc.GetDLQ(r.Context(), seq)
+	msg, err := h.svc.GetStreamMessage(r.Context(), streamName, seq)
 	if err != nil {
-		h.render(w, r, http.StatusNotFound, ActionAlertPartial(ActionAlert{Kind: "error", Title: "Message DLQ introuvable", Message: err.Error()}))
+		h.render(w, r, http.StatusNotFound, ActionAlertPartial(ActionAlert{Kind: "error", Title: "Message introuvable", Message: err.Error()}))
 		return
 	}
 	fmtBody, kind := FormatPayloadForDisplay(msg.Body)
+
+	defaultTarget := msg.Headers["X-DLQ-Original-Subject"]
+	if defaultTarget == "" {
+		if streamName == broker.StreamDLQ && msg.MediationName != "" {
+			defaultTarget = "siroq.msg." + msg.MediationName + ".in"
+		} else {
+			defaultTarget = msg.Subject
+		}
+	}
+
+	suggestions := h.buildTransferTargetSuggestions(r.Context(), msg, defaultTarget)
 	h.render(w, r, http.StatusOK, DLQDetailPartial(DLQDetailData{
-		Message:       *msg,
-		BodyRaw:       string(msg.Body),
-		BodyFormatted: fmtBody,
-		BodyKind:      kind,
-		Headers:       sortHeaders(msg.Headers),
+		StreamName:       streamName,
+		SubjectFilter:    strings.TrimSpace(r.URL.Query().Get("subject")),
+		Message:          *msg,
+		BodyRaw:          string(msg.Body),
+		BodyFormatted:    fmtBody,
+		BodyKind:         kind,
+		Headers:          sortHeaders(msg.Headers),
+		DefaultTarget:    defaultTarget,
+		SuggestedTargets: suggestions,
 	}))
+}
+
+func (h *Handler) buildTransferTargetSuggestions(ctx context.Context, msg *broker.DLQMessage, defaultTarget string) []string {
+	seen := map[string]struct{}{}
+	var out []string
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return
+		}
+		if _, ok := seen[s]; ok {
+			return
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+
+	add(defaultTarget)
+	if msg != nil {
+		add(msg.Headers["X-DLQ-Original-Subject"])
+		if msg.MediationName != "" {
+			add("siroq.msg." + msg.MediationName + ".in")
+			add("siroq.msg." + msg.MediationName + ".retry")
+			add("siroq.dlq." + msg.MediationName + ".manual")
+		}
+		add(msg.Subject)
+	}
+	if meds, err := h.svc.ListMediations(ctx); err == nil {
+		for _, m := range meds {
+			add("siroq.msg." + m.Name + ".in")
+			add("siroq.dlq." + m.Name + ".manual")
+		}
+	}
+	return out
+}
+
+func (h *Handler) handleStreamsTable(w http.ResponseWriter, r *http.Request) {
+	streamName := strings.TrimSpace(r.URL.Query().Get("stream"))
+	if streamName == "" {
+		streamName = broker.StreamDLQ
+	}
+	subject := strings.TrimSpace(r.URL.Query().Get("subject"))
+	var msgs []broker.DLQMessage
+	if streamName == broker.StreamDLQ {
+		msgs, _ = h.svc.ListDLQ(r.Context(), subject, 100)
+	} else {
+		msgs, _ = h.svc.ListStreamMessages(r.Context(), streamName, subject, 50)
+	}
+	h.render(w, r, http.StatusOK, DLQTablePartial(streamName, subject, msgs, nil))
+}
+
+func (h *Handler) handleStreamMessageCopy(w http.ResponseWriter, r *http.Request) {
+	h.handleStreamMessageTransfer(w, r, false)
+}
+
+func (h *Handler) handleStreamMessageMove(w http.ResponseWriter, r *http.Request) {
+	h.handleStreamMessageTransfer(w, r, true)
+}
+
+func (h *Handler) handleStreamMessageTransfer(w http.ResponseWriter, r *http.Request, move bool) {
+	streamName := strings.TrimSpace(r.PathValue("stream"))
+	seq, err := strconv.ParseUint(r.PathValue("seq"), 10, 64)
+	if err != nil || seq == 0 {
+		h.render(w, r, http.StatusBadRequest, ActionAlertPartial(ActionAlert{Kind: "error", Title: "Séquence invalide", Message: "Séquence invalide."}))
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		h.render(w, r, http.StatusBadRequest, ActionAlertPartial(ActionAlert{Kind: "error", Title: "Formulaire invalide", Message: err.Error()}))
+		return
+	}
+	targetSubject := strings.TrimSpace(r.FormValue("target_subject"))
+	actor := "web-console"
+	if claims := auth.ClaimsFromContext(r.Context()); claims != nil && claims.Username != "" {
+		actor = claims.Username
+	}
+	req := broker.TransferMessageRequest{
+		SourceStream:  streamName,
+		Sequence:      seq,
+		TargetSubject: targetSubject,
+		Move:          move,
+		Actor:         actor,
+		Reason:        strings.TrimSpace(r.FormValue("reason")),
+	}
+	if r.FormValue("use_override_body") == "1" {
+		req.HasOverrideBody = true
+		req.OverrideBody = []byte(r.FormValue("override_body"))
+	}
+
+	res, err := h.svc.TransferStreamMessage(r.Context(), req)
+	if err != nil {
+		writeHXToast(w, "error", "Échec du transfert")
+		h.render(w, r, http.StatusOK, ActionAlertPartial(ActionAlert{
+			Kind:    "error",
+			Title:   "Échec du transfert",
+			Message: err.Error(),
+		}))
+		return
+	}
+
+	verb := "Copié"
+	if move {
+		verb = "Déplacé"
+	}
+	w.Header().Set("HX-Trigger", fmt.Sprintf(`{"siroqToast":{"message":%q,"kind":"ok"},"siroqRefreshQueues":true}`,
+		fmt.Sprintf("%s vers %s #%d", verb, res.TargetStream, res.TargetSeq)))
+	h.render(w, r, http.StatusOK, ActionAlertPartial(ActionAlert{
+		Kind:      "ok",
+		Title:     fmt.Sprintf("%s avec succès (%s #%d → %s #%d)", verb, res.SourceStream, res.SourceSeq, res.TargetStream, res.TargetSeq),
+		Message:   fmt.Sprintf("Sujet cible : %s", res.TargetSubject),
+		LinkHref:  "/ui/dlq?stream=" + url.QueryEscape(res.TargetStream),
+		LinkLabel: "Voir " + res.TargetStream,
+	}))
+}
+
+func (h *Handler) handleStreamMessageDelete(w http.ResponseWriter, r *http.Request) {
+	streamName := strings.TrimSpace(r.PathValue("stream"))
+	seq, err := strconv.ParseUint(r.PathValue("seq"), 10, 64)
+	if err != nil || seq == 0 {
+		h.render(w, r, http.StatusBadRequest, ActionAlertPartial(ActionAlert{Kind: "error", Title: "Séquence invalide", Message: "Séquence invalide."}))
+		return
+	}
+	subject := strings.TrimSpace(r.URL.Query().Get("subject"))
+
+	var alert ActionAlert
+	if err := h.svc.DeleteStreamMessage(r.Context(), streamName, seq); err != nil {
+		writeHXToast(w, "error", "Suppression échouée")
+		alert = ActionAlert{Kind: "error", Title: "Erreur", Message: err.Error()}
+	} else {
+		writeHXToast(w, "ok", fmt.Sprintf("Message %s #%d supprimé", streamName, seq))
+		alert = ActionAlert{Kind: "ok", Title: "Supprimé", Message: fmt.Sprintf("Message %s #%d supprimé.", streamName, seq)}
+	}
+	var msgs []broker.DLQMessage
+	if streamName == broker.StreamDLQ {
+		msgs, _ = h.svc.ListDLQ(r.Context(), subject, 100)
+	} else {
+		msgs, _ = h.svc.ListStreamMessages(r.Context(), streamName, subject, 50)
+	}
+	h.render(w, r, http.StatusOK, DLQTablePartial(streamName, subject, msgs, &alert))
 }
 
 func (h *Handler) handleDLQReplay(w http.ResponseWriter, r *http.Request) {

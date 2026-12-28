@@ -3,6 +3,7 @@ package ui_test
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -319,6 +320,43 @@ spec:
 	if !strings.Contains(dlqHTML, "SIROQ_DLQ") || !strings.Contains(dlqHTML, "orders-ui") {
 		t.Fatalf("DLQ page missing SIROQ_DLQ message")
 	}
+
+	// 10. Copy and Move a DLQ message to SIROQ_MSG via the Web Console endpoints.
+	dlqMsgs, err := cpSvc.ListDLQ(ctx, "", 10)
+	if err != nil || len(dlqMsgs) == 0 {
+		t.Fatalf("ListDLQ() = (%d, %v), want >= 1", len(dlqMsgs), err)
+	}
+	dlqSeq := dlqMsgs[0].Sequence
+	drawerHTML := mustGetHTML(t, client, fmt.Sprintf("%s/ui/streams/SIROQ_DLQ/%d", ts.URL, dlqSeq))
+	if !strings.Contains(drawerHTML, "Copier ou déplacer vers une autre queue") {
+		t.Fatalf("stream detail drawer missing transfer form")
+	}
+	copyHTML := mustPostFormHTML(t, client, fmt.Sprintf("%s/ui/streams/SIROQ_DLQ/%d/copy", ts.URL, dlqSeq), url.Values{
+		"target_subject": {"siroq.msg.orders.copied"},
+		"reason":         {"ui copy test"},
+	})
+	if !strings.Contains(copyHTML, "Copié avec succès") {
+		t.Fatalf("copy response missing success banner: %s", copyHTML)
+	}
+	moveHTML := mustPostFormHTML(t, client, fmt.Sprintf("%s/ui/streams/SIROQ_DLQ/%d/move", ts.URL, dlqSeq), url.Values{
+		"target_subject": {"siroq.msg.orders.moved"},
+		"reason":         {"ui move test"},
+	})
+	if !strings.Contains(moveHTML, "Déplacé avec succès") {
+		t.Fatalf("move response missing success banner: %s", moveHTML)
+	}
+	if _, err := cpSvc.GetStreamMessage(ctx, broker.StreamDLQ, dlqSeq); !errors.Is(err, broker.ErrNotFound) {
+		t.Fatalf("expected moved DLQ message #%d to be deleted, got err=%v", dlqSeq, err)
+	}
+	copiedList, err := cpSvc.ListStreamMessages(ctx, broker.StreamMessages, "siroq.msg.orders.copied", 10)
+	if err != nil || len(copiedList) != 1 {
+		t.Fatalf("expected 1 copied message on siroq.msg.orders.copied, got (%d, %v)", len(copiedList), err)
+	}
+	movedList, err := cpSvc.ListStreamMessages(ctx, broker.StreamMessages, "siroq.msg.orders.moved", 10)
+	if err != nil || len(movedList) != 1 {
+		t.Fatalf("expected 1 moved message on siroq.msg.orders.moved, got (%d, %v)", len(movedList), err)
+	}
+
 	enginesHTML := mustGetHTML(t, client, ts.URL+"/ui/engines")
 	if !strings.Contains(enginesHTML, "ui-e2e-engine") {
 		t.Fatalf("Engines page missing ui-e2e-engine")

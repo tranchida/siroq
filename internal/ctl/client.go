@@ -337,6 +337,75 @@ func (c *Client) PurgeDLQ(ctx context.Context, subject string) error {
 	return c.doJSON(ctx, http.MethodPost, "/api/v1/dlq/purge", controlplane.DLQPurgeInput{Subject: subject}, nil)
 }
 
+// ListStreams lists Siroq JetStream streams and message counts.
+func (c *Client) ListStreams(ctx context.Context) ([]broker.StreamInfo, error) {
+	var resp struct {
+		Streams []broker.StreamInfo `json:"streams"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/streams", nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Streams, nil
+}
+
+// ListStreamMessages lists messages from a specific JetStream stream.
+func (c *Client) ListStreamMessages(ctx context.Context, streamName, subject string, limit int) ([]broker.DLQMessage, error) {
+	v := url.Values{}
+	if subject != "" {
+		v.Set("subject", subject)
+	}
+	if limit > 0 {
+		v.Set("limit", strconv.Itoa(limit))
+	}
+	path := "/api/v1/streams/" + url.PathEscape(streamName) + "/messages"
+	if encoded := v.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	var resp struct {
+		Messages []broker.DLQMessage `json:"messages"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Messages, nil
+}
+
+// GetStreamMessage retrieves a single message from any JetStream stream.
+func (c *Client) GetStreamMessage(ctx context.Context, streamName string, seq uint64) (*broker.DLQMessage, error) {
+	var out broker.DLQMessage
+	path := "/api/v1/streams/" + url.PathEscape(streamName) + "/messages/" + strconv.FormatUint(seq, 10)
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// CopyStreamMessage copies a message from streamName/seq to a target queue subject.
+func (c *Client) CopyStreamMessage(ctx context.Context, streamName string, seq uint64, input controlplane.StreamTransferInput) (*broker.TransferMessageResult, error) {
+	var out broker.TransferMessageResult
+	path := "/api/v1/streams/" + url.PathEscape(streamName) + "/messages/" + strconv.FormatUint(seq, 10) + "/copy"
+	if err := c.doJSON(ctx, http.MethodPost, path, input, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// MoveStreamMessage moves a message from streamName/seq to a target queue subject (deletes source after ACK).
+func (c *Client) MoveStreamMessage(ctx context.Context, streamName string, seq uint64, input controlplane.StreamTransferInput) (*broker.TransferMessageResult, error) {
+	var out broker.TransferMessageResult
+	path := "/api/v1/streams/" + url.PathEscape(streamName) + "/messages/" + strconv.FormatUint(seq, 10) + "/move"
+	if err := c.doJSON(ctx, http.MethodPost, path, input, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// DeleteStreamMessage deletes a message from any JetStream stream by sequence.
+func (c *Client) DeleteStreamMessage(ctx context.Context, streamName string, seq uint64) error {
+	path := "/api/v1/streams/" + url.PathEscape(streamName) + "/messages/" + strconv.FormatUint(seq, 10)
+	return c.doJSON(ctx, http.MethodDelete, path, nil, nil)
+}
+
 // WaitUntilRunning polls /api/v1/status until at least one engine reports name@version RUNNING.
 func (c *Client) WaitUntilRunning(ctx context.Context, name, version string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)

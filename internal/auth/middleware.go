@@ -88,7 +88,7 @@ func RequiredRole(method, path string) Role {
 		return RoleViewer
 	}
 
-	// Operator capabilities: start/stop mediations, replay audit/DLQ, delete/purge DLQ.
+	// Operator capabilities: start/stop mediations, replay audit/DLQ, copy/move/delete queue messages, purge DLQ.
 	if method == http.MethodPost {
 		if strings.HasSuffix(path, "/start") || strings.HasSuffix(path, "/stop") {
 			return RoleOperator
@@ -96,11 +96,15 @@ func RequiredRole(method, path string) Role {
 		if strings.HasSuffix(path, "/replay") || strings.HasSuffix(path, "/replay-batch") || strings.HasSuffix(path, "/purge") {
 			return RoleOperator
 		}
+		if strings.HasSuffix(path, "/copy") || strings.HasSuffix(path, "/move") {
+			return RoleOperator
+		}
 		if strings.HasSuffix(path, "/validate") {
 			return RoleOperator
 		}
 	}
-	if method == http.MethodDelete && (strings.HasPrefix(path, "/api/v1/dlq/") || strings.HasPrefix(path, "/ui/dlq/")) {
+	if method == http.MethodDelete && (strings.HasPrefix(path, "/api/v1/dlq/") || strings.HasPrefix(path, "/ui/dlq/") ||
+		strings.HasPrefix(path, "/api/v1/streams/") || strings.HasPrefix(path, "/ui/streams/")) {
 		return RoleOperator
 	}
 

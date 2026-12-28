@@ -515,19 +515,25 @@ func (b *Broker) ListDLQMessages(ctx context.Context, subject string, limit int)
 // GetDLQMessage retrieves a single message from SIROQ_DLQ by stream sequence.
 // Returns ErrNotFound if no message exists at seq.
 func (b *Broker) GetDLQMessage(ctx context.Context, seq uint64) (*DLQMessage, error) {
+	return b.GetStreamMessage(ctx, StreamDLQ, seq)
+}
+
+// GetStreamMessage retrieves a single message from any JetStream stream by sequence.
+// Returns ErrNotFound if no message exists at seq.
+func (b *Broker) GetStreamMessage(ctx context.Context, streamName string, seq uint64) (*DLQMessage, error) {
 	if b == nil || b.js == nil {
 		return nil, errors.New("broker JetStream context is not initialized")
 	}
-	stream, err := b.js.Stream(ctx, StreamDLQ)
+	stream, err := b.js.Stream(ctx, streamName)
 	if err != nil {
-		return nil, fmt.Errorf("opening DLQ stream %s: %w", StreamDLQ, err)
+		return nil, fmt.Errorf("opening stream %s: %w", streamName, err)
 	}
 	raw, err := stream.GetMsg(ctx, seq)
 	if err != nil {
 		if isJSMsgNotFound(err) {
-			return nil, fmt.Errorf("%w: dlq sequence %d", ErrNotFound, seq)
+			return nil, fmt.Errorf("%w: %s sequence %d", ErrNotFound, streamName, seq)
 		}
-		return nil, fmt.Errorf("reading DLQ message %d: %w", seq, err)
+		return nil, fmt.Errorf("reading message %d from %s: %w", seq, streamName, err)
 	}
 	msg := rawToDLQMessage(raw)
 	return &msg, nil
@@ -536,18 +542,159 @@ func (b *Broker) GetDLQMessage(ctx context.Context, seq uint64) (*DLQMessage, er
 // DeleteDLQMessage deletes a single message from SIROQ_DLQ by stream sequence.
 // Returns ErrNotFound if no message exists at seq.
 func (b *Broker) DeleteDLQMessage(ctx context.Context, seq uint64) error {
+	return b.DeleteStreamMessage(ctx, StreamDLQ, seq)
+}
+
+// DeleteStreamMessage deletes a single message from any JetStream stream by sequence.
+// Returns ErrNotFound if no message exists at seq.
+func (b *Broker) DeleteStreamMessage(ctx context.Context, streamName string, seq uint64) error {
 	if b == nil || b.js == nil {
 		return errors.New("broker JetStream context is not initialized")
 	}
-	stream, err := b.js.Stream(ctx, StreamDLQ)
+	stream, err := b.js.Stream(ctx, streamName)
 	if err != nil {
-		return fmt.Errorf("opening DLQ stream %s: %w", StreamDLQ, err)
+		return fmt.Errorf("opening stream %s: %w", streamName, err)
 	}
 	if err := stream.DeleteMsg(ctx, seq); err != nil {
 		if isJSMsgNotFound(err) {
-			return fmt.Errorf("%w: dlq sequence %d", ErrNotFound, seq)
+			return fmt.Errorf("%w: %s sequence %d", ErrNotFound, streamName, seq)
 		}
-		return fmt.Errorf("deleting DLQ message %d: %w", seq, err)
+		return fmt.Errorf("deleting message %d from %s: %w", seq, streamName, err)
+	}
+	return nil
+}
+
+// TransferMessageRequest describes a copy or move operation of a JetStream message
+// from a source stream/sequence to a destination NATS subject.
+type TransferMessageRequest struct {
+	SourceStream    string            `json:"sourceStream"`
+	Sequence        uint64            `json:"sequence"`
+	TargetSubject   string            `json:"targetSubject"`
+	Move            bool              `json:"move"`
+	Actor           string            `json:"actor,omitempty"`
+	Reason          string            `json:"reason,omitempty"`
+	OverrideHeaders map[string]string `json:"overrideHeaders,omitempty"`
+	OverrideBody    []byte            `json:"-"`
+	HasOverrideBody bool              `json:"-"`
+}
+
+// TransferMessageResult summarizes a completed copy or move operation.
+type TransferMessageResult struct {
+	Mode          string `json:"mode"` // copy | move
+	SourceStream  string `json:"sourceStream"`
+	SourceSubject string `json:"sourceSubject"`
+	SourceSeq     uint64 `json:"sourceSeq"`
+	TargetStream  string `json:"targetStream"`
+	TargetSubject string `json:"targetSubject"`
+	TargetSeq     uint64 `json:"targetSeq"`
+	DeletedSource bool   `json:"deletedSource"`
+}
+
+// TransferStreamMessage copies or moves a message from SourceStream/Sequence to TargetSubject.
+// In move mode, the source message is deleted only after JetStream acknowledges the publish.
+func (b *Broker) TransferStreamMessage(ctx context.Context, req TransferMessageRequest) (*TransferMessageResult, error) {
+	if b == nil || b.js == nil {
+		return nil, errors.New("broker JetStream context is not initialized")
+	}
+	srcStream := strings.TrimSpace(req.SourceStream)
+	if srcStream == "" {
+		return nil, errors.New("source stream is required")
+	}
+	if req.Sequence == 0 {
+		return nil, errors.New("source sequence must be greater than zero")
+	}
+	targetSubject := strings.TrimSpace(req.TargetSubject)
+	if err := validatePublishSubject(targetSubject); err != nil {
+		return nil, err
+	}
+
+	stream, err := b.js.Stream(ctx, srcStream)
+	if err != nil {
+		return nil, fmt.Errorf("opening source stream %s: %w", srcStream, err)
+	}
+	raw, err := stream.GetMsg(ctx, req.Sequence)
+	if err != nil {
+		if isJSMsgNotFound(err) {
+			return nil, fmt.Errorf("%w: %s sequence %d", ErrNotFound, srcStream, req.Sequence)
+		}
+		return nil, fmt.Errorf("reading message %d from %s: %w", req.Sequence, srcStream, err)
+	}
+
+	hdr := make(nats.Header, len(raw.Header)+6)
+	for k, vals := range raw.Header {
+		// Strip internal JetStream control headers (Nats-Msg-Id, Nats-Expected-Stream, etc.)
+		// so cross-stream copy/move never collides with prior stream expectations or deduplication.
+		if strings.HasPrefix(strings.ToLower(k), "nats-") {
+			continue
+		}
+		if len(vals) > 0 {
+			hdr[k] = append([]string(nil), vals...)
+		}
+	}
+	for k, v := range req.OverrideHeaders {
+		if strings.TrimSpace(k) != "" {
+			hdr.Set(k, v)
+		}
+	}
+
+	mode := "copy"
+	if req.Move {
+		mode = "move"
+	}
+	hdr.Set("X-Siroq-Transfer-Mode", mode)
+	hdr.Set("X-Siroq-Transferred-From-Stream", srcStream)
+	hdr.Set("X-Siroq-Transferred-From-Subject", raw.Subject)
+	hdr.Set("X-Siroq-Transferred-From-Seq", strconv.FormatUint(raw.Sequence, 10))
+	if actor := strings.TrimSpace(req.Actor); actor != "" {
+		hdr.Set("X-Siroq-Transferred-By", actor)
+	}
+	if reason := strings.TrimSpace(req.Reason); reason != "" {
+		hdr.Set("X-Siroq-Transfer-Reason", reason)
+	}
+
+	body := raw.Data
+	if req.HasOverrideBody {
+		body = req.OverrideBody
+	}
+
+	ack, err := b.js.PublishMsg(ctx, &nats.Msg{
+		Subject: targetSubject,
+		Header:  hdr,
+		Data:    body,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("publishing %s to %s: %w", mode, targetSubject, err)
+	}
+
+	deletedSource := false
+	if req.Move {
+		if delErr := stream.DeleteMsg(ctx, req.Sequence); delErr != nil && !isJSMsgNotFound(delErr) {
+			return nil, fmt.Errorf("published to %s#%d but failed deleting source %s#%d: %w", ack.Stream, ack.Sequence, srcStream, req.Sequence, delErr)
+		}
+		deletedSource = true
+	}
+
+	return &TransferMessageResult{
+		Mode:          mode,
+		SourceStream:  srcStream,
+		SourceSubject: raw.Subject,
+		SourceSeq:     raw.Sequence,
+		TargetStream:  ack.Stream,
+		TargetSubject: targetSubject,
+		TargetSeq:     ack.Sequence,
+		DeletedSource: deletedSource,
+	}, nil
+}
+
+func validatePublishSubject(subj string) error {
+	if subj == "" {
+		return errors.New("target subject is required")
+	}
+	if strings.ContainsAny(subj, " \t\r\n*>") {
+		return fmt.Errorf("invalid target subject %q (wildcards and whitespace are not allowed)", subj)
+	}
+	if strings.HasPrefix(subj, ".") || strings.HasSuffix(subj, ".") || strings.Contains(subj, "..") {
+		return fmt.Errorf("invalid target subject %q", subj)
 	}
 	return nil
 }

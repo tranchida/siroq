@@ -139,13 +139,17 @@ type DLQExplorerData struct {
 	Mediations     []store.Mediation
 }
 
-// DLQDetailData drives the slide-over DLQ message inspector drawer.
+// DLQDetailData drives the slide-over queue/DLQ message inspector drawer.
 type DLQDetailData struct {
-	Message       broker.DLQMessage
-	BodyRaw       string
-	BodyFormatted string
-	BodyKind      string
-	Headers       []HeaderPair
+	StreamName       string
+	SubjectFilter    string
+	Message          broker.DLQMessage
+	BodyRaw          string
+	BodyFormatted    string
+	BodyKind         string
+	Headers          []HeaderPair
+	DefaultTarget    string
+	SuggestedTargets []string
 }
 
 // EnginesFleetData drives /ui/engines.
