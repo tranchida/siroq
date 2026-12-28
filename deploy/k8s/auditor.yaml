@@ -35,7 +35,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: auditor
-          image: siroq:1.0.0-phase5
+          image: siroq:1.0.0
           args:
             - auditor
             - --nats-url=$(SIROQ_NATS_URL)

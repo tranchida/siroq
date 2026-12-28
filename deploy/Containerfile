@@ -2,10 +2,7 @@
 # Multi-stage production Containerfile for Siroq ESB (distroless, non-root, zero Node.js).
 #
 # Build from the repository root:
-#   docker build -f deploy/Containerfile -t siroq:1.0.0-phase5 .
-#
-# When developing against a local ../gocamel checkout (replace directive in go.mod):
-#   docker build -f deploy/Containerfile --build-context gocamel=../gocamel -t siroq:1.0.0-phase5 .
+#   docker build -f deploy/Containerfile -t siroq:1.0.0 .
 
 ARG GO_IMAGE=golang:1.25-alpine
 
@@ -15,10 +12,9 @@ ENV GOTOOLCHAIN=auto \
 
 WORKDIR /src/siroq
 
-# Optional local gocamel sibling directory when built with --build-context gocamel=../gocamel
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
-    go mod download || true
+    go mod download
 
 COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod \
@@ -29,7 +25,8 @@ FROM gcr.io/distroless/static-debian12:nonroot
 
 LABEL org.opencontainers.image.title="siroq" \
       org.opencontainers.image.description="Siroq Enterprise Service Bus in Go (GoCamel + NATS JetStream)" \
-      org.opencontainers.image.version="1.0.0-phase5"
+      org.opencontainers.image.version="1.0.0" \
+      org.opencontainers.image.licenses="Apache-2.0"
 
 COPY --from=builder /out/siroq /usr/local/bin/siroq
 

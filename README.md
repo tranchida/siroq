@@ -1,5 +1,7 @@
 # Siroq
 
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 **Enterprise Service Bus in Go** powered by [GoCamel](https://github.com/tranchida/gocamel) and **NATS JetStream**.
 
 Website: [siroq.tranchida.cloud](https://siroq.tranchida.cloud)
@@ -139,3 +141,7 @@ go test -race -count=1 ./...
 go vet ./...
 make build
 ```
+
+## License
+
+Siroq is licensed under the [Apache License 2.0](LICENSE). See [SECURITY.md](SECURITY.md) for responsible vulnerability reporting.

@@ -28,7 +28,7 @@ import (
 )
 
 // Version is the Siroq runtime version string.
-const Version = "1.0.0-phase5"
+const Version = "1.0.0"
 
 // AuthConfig configures Control Plane authentication, bootstrap admin, API keys, and optional OIDC SSO.
 type AuthConfig struct {

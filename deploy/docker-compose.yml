@@ -35,7 +35,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Containerfile
-    image: siroq:1.0.0-phase5
+    image: siroq:1.0.0
     command:
       - control-plane
       - --http-addr=0.0.0.0:8080
@@ -60,7 +60,7 @@ services:
     restart: unless-stopped
 
   engine-1:
-    image: siroq:1.0.0-phase5
+    image: siroq:1.0.0
     command:
       - engine
       - --nats-url=nats://nats:4222
@@ -81,7 +81,7 @@ services:
     restart: unless-stopped
 
   engine-2:
-    image: siroq:1.0.0-phase5
+    image: siroq:1.0.0
     command:
       - engine
       - --nats-url=nats://nats:4222
@@ -102,7 +102,7 @@ services:
     restart: unless-stopped
 
   gateway:
-    image: siroq:1.0.0-phase5
+    image: siroq:1.0.0
     command:
       - gateway
       - --grpc-addr=0.0.0.0:9443
@@ -121,7 +121,7 @@ services:
     restart: unless-stopped
 
   auditor:
-    image: siroq:1.0.0-phase5
+    image: siroq:1.0.0
     command:
       - auditor
       - --nats-url=nats://nats:4222
