@@ -221,7 +221,7 @@
               <tr>
                 <td class="col-dim" data-i18n="compare.r3Dim">Local developer testing</td>
                 <td class="col-legacy" data-i18n="compare.r3Legacy">Heavy Docker Compose stacks or slow remote integration environments</td>
-                <td class="col-siroq" data-i18n="compare.r3Siroq">Offline <code>siroq test</code> runs YAML routes, JS logic, and mocked endpoints in milliseconds without NATS or Postgres</td>
+                <td class="col-siroq" data-i18n="compare.r3Siroq">Scaffold in seconds with siroq init (4 templates + embedded AI skill) and run offline siroq test in milliseconds without NATS or Postgres</td>
               </tr>
               <tr>
                 <td class="col-dim" data-i18n="compare.r4Dim">Audit, PII &amp; replay</td>
@@ -263,6 +263,10 @@
               <h3 data-i18n="med.f3Title">Zero-infra testing with siroq test</h3>
               <p data-i18n="med.f3Body">Declare input fixtures, mocked outbound endpoints, and JSON/header assertions in tests/*.test.yaml. Run the real engine pipeline in CI in milliseconds before anything touches staging.</p>
             </li>
+            <li>
+              <h3 data-i18n="med.f4Title">Instant scaffolding &amp; AI Agent Skill (siroq init)</h3>
+              <p data-i18n="med.f4Body">Bootstrap ready-to-test bundles from four templates (nats-js, minimal, timer, http-bridge) with an embedded SKILL.md for Antigravity, Claude Code, Codex, and Cursor—automatically excluded from deployed ZIP archives.</p>
+            </li>
           </ul>
 
           <div class="code-window">
@@ -272,6 +276,7 @@
                 <button type="button" class="tab-btn" role="tab" data-bundle-tab="js" aria-selected="false">enrich.js</button>
                 <button type="button" class="tab-btn" role="tab" data-bundle-tab="test" aria-selected="false">orders.test.yaml</button>
                 <button type="button" class="tab-btn" role="tab" data-bundle-tab="cli" aria-selected="false">siroq test</button>
+                <button type="button" class="tab-btn" role="tab" data-bundle-tab="init" aria-selected="false">siroq init</button>
               </div>
               <button type="button" class="copy-btn" data-copy-target="bundle-code" data-i18n="common.copy">Copy</button>
             </div>
@@ -453,15 +458,16 @@
               <button type="button" class="copy-btn" data-copy-target="deploy-standalone" data-i18n="common.copy">Copy</button>
             </div>
             <p data-i18n="deploy.m1Body">Embedded NATS JetStream, SQLite WAL, Control Plane, Web Console, Gateway, Auditor, and local Engine in one command.</p>
-            <pre id="deploy-standalone" class="deploy-code"># 1. Start the full ESB locally
+            <pre id="deploy-standalone" class="deploy-code"># 1. Scaffold a mediation (includes tests &amp; AI skill)
+siroq init my-orders --template nats-js
+siroq test ./my-orders
+
+# 2. Start the full ESB locally (Console at :8080/ui/)
 siroq start
 
-# 2. Test your mediation offline (no infra)
-siroq test ./examples/orders-js-logic
-
 # 3. Configure properties and hot-deploy
-siroq ctl config set vat.rate "0.20"
-siroq ctl deploy --wait ./examples/orders-js-logic</pre>
+siroq ctl config set --scope my-orders env.name "dev"
+siroq ctl deploy --wait ./my-orders</pre>
           </article>
 
           <article class="deploy-panel is-featured">
@@ -513,6 +519,6 @@ kubectl apply -k deploy/k8s/</pre>
     </div>
   </footer>
 
-  <script src="./app.js" defer></script>
+  <script src="./app.js?v=2" defer></script>
 </body>
 </html>

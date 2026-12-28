@@ -34,7 +34,7 @@
       "compare.r2Siroq": "ZIP bundles with YAML routes and sandboxed JS (goja); atomic hot-reload and 1-click rollback with zero recompilation",
       "compare.r3Dim": "Local developer testing",
       "compare.r3Legacy": "Heavy Docker Compose stacks or slow remote integration environments",
-      "compare.r3Siroq": "Offline siroq test runs YAML routes, JS logic, and mocked endpoints in milliseconds without NATS or Postgres",
+      "compare.r3Siroq": "Scaffold in seconds with siroq init (4 templates + embedded AI skill) and run offline siroq test in milliseconds without NATS or Postgres",
       "compare.r4Dim": "Audit, PII & replay",
       "compare.r4Legacy": "Custom Kafka interceptors, ad-hoc scripts to re-inject failed payloads",
       "compare.r4Siroq": "Built-in audit pipeline with JSONPath & header PII masking, Claim-Check Object Store, payload edit & replay, and queue copy/move",
@@ -49,6 +49,8 @@
       "med.f2Body": "Write clean ES modules under scripts/ with TypeScript definitions (siroq.d.ts). Pooled VMs, strict CPU timeouts, no OS/filesystem access, and live editing or version diffing in the Web Console.",
       "med.f3Title": "Zero-infra testing with siroq test",
       "med.f3Body": "Declare input fixtures, mocked outbound endpoints, and JSON/header assertions in tests/*.test.yaml. Run the real engine pipeline in CI in milliseconds before anything touches staging.",
+      "med.f4Title": "Instant scaffolding & AI Agent Skill (siroq init)",
+      "med.f4Body": "Bootstrap ready-to-test bundles from four templates (nats-js, minimal, timer, http-bridge) with an embedded SKILL.md for Antigravity, Claude Code, Codex, and Cursor—automatically excluded from deployed ZIP archives.",
       "sdk.title": "One strict message contract across five languages",
       "sdk.lead": "Applications never touch raw NATS subjects. Every producer and consumer connects through the Siroq gRPC Gateway (with HTTP/JSON fallback) using typed SDKs verified by a shared Compatibility Test Kit.",
       "sdk.envTitle": "Canonical Envelope & Gateway enforcement",
@@ -122,7 +124,7 @@
       "compare.r2Siroq": "Bundles ZIP avec routes YAML et JS sandboxé (goja) ; hot-reload atomique et rollback en 1 clic sans recompilation",
       "compare.r3Dim": "Tests locaux développeur",
       "compare.r3Legacy": "Stacks Docker Compose lourdes ou environnements d'intégration distants",
-      "compare.r3Siroq": "siroq test exécute hors-ligne les routes YAML, les scripts JS et les endpoints mockés en quelques millisecondes",
+      "compare.r3Siroq": "Initialisez un projet en 1 commande via siroq init (4 templates + skill IA embarqué) et exécutez siroq test hors-ligne en quelques millisecondes",
       "compare.r4Dim": "Audit, PII & replay",
       "compare.r4Legacy": "Intercepteurs Kafka maison, scripts manuels pour réinjecter des messages",
       "compare.r4Siroq": "Pipeline d'audit natif avec masquage PII JSONPath/headers, Object Store Claim-Check, édition & replay, et copie/déplacement entre queues",
@@ -137,6 +139,8 @@
       "med.f2Body": "Écrivez des modules ES propres dans scripts/ avec autocomplétion TypeScript (siroq.d.ts). Pool de VMs, timeout CPU strict, zéro accès OS/disque, et édition ou diff de versions dans la console Web.",
       "med.f3Title": "Tests zéro-infra avec siroq test",
       "med.f3Body": "Déclarez vos messages d'entrée, vos mocks d'endpoints et vos assertions JSON/headers dans tests/*.test.yaml. Exécutez le vrai moteur en CI en quelques millisecondes avant tout déploiement.",
+      "med.f4Title": "Scaffolding instantané & Skill IA (siroq init)",
+      "med.f4Body": "Générez un bundle prêt à tester parmi 4 templates (nats-js, minimal, timer, http-bridge) avec un SKILL.md embarqué pour Antigravity, Claude Code, Codex et Cursor—automatiquement exclu du ZIP déployé.",
       "sdk.title": "Un contrat de message strict dans cinq langages",
       "sdk.lead": "Vos applications ne manipulent jamais les sujets NATS bruts. Producteurs et consommateurs passent par la passerelle gRPC Siroq (avec fallback HTTP/JSON) via des SDK typés validés par une suite CTK commune.",
       "sdk.envTitle": "Enveloppe canonique & contrôle à la passerelle",
@@ -245,6 +249,21 @@ Suite tests/orders.test.yaml (1ms)
   <span class="tok-s">[PASS]</span> Empty order raises validation error (0ms)
 
 Summary: <span class="tok-s">3 passed</span>, 0 failed (1ms)`,
+
+    init: `<span class="tok-c"># Templates: nats-js (default) | minimal | timer | http-bridge</span>
+<span class="tok-c">$ siroq init payments-bridge --template http-bridge</span>
+
+Initialized Siroq mediation <span class="tok-s">"payments-bridge"</span> (template=<span class="tok-t">http-bridge</span>)
+
+Created files:
+  <span class="tok-k">.agents/skills/siroq-mediation/SKILL.md</span>  <span class="tok-c"># ignored in ZIP</span>
+  mediation.yaml
+  routes/main.yaml
+  scripts/map_response.js  <span class="tok-c">(+ siroq.d.ts, map_response.test.mjs)</span>
+  tests/main.test.yaml
+
+<span class="tok-c"># Install the embedded AI skill for other coding agents</span>
+<span class="tok-c">$ siroq skill install --target all</span>`,
   };
 
   const SDK_SNIPPETS = {
