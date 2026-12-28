@@ -374,6 +374,7 @@ func StartAllInOne(ctx context.Context, cfg AllInOneConfig) (*Runtime, error) {
 
 	srv := &http.Server{
 		Handler:           handler,
+		BaseContext:       func(net.Listener) context.Context { return bgCtx },
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -593,6 +594,7 @@ func StartControlPlane(ctx context.Context, cfg ControlPlaneConfig) (*Runtime, e
 	}
 	srv := &http.Server{
 		Handler:           buildRootHTTPHandler(svc, brk, nil, authMgr, metrics, Version, logger),
+		BaseContext:       func(net.Listener) context.Context { return bgCtx },
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

@@ -488,7 +488,10 @@ func (b *Broker) ListDLQMessages(ctx context.Context, subject string, limit int)
 	}
 	out := make([]DLQMessage, 0, capHint)
 
-	for seq := info.State.LastSeq; seq >= info.State.FirstSeq && len(out) < limit; seq-- {
+	maxScan := max(limit*20, 2000)
+	scanned := 0
+	for seq := info.State.LastSeq; seq >= info.State.FirstSeq && len(out) < limit && scanned < maxScan; seq-- {
+		scanned++
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -793,7 +796,10 @@ func (b *Broker) ListStreamMessages(ctx context.Context, streamName, subject str
 	}
 
 	out := make([]DLQMessage, 0, min(limit, int(info.State.Msgs)))
-	for seq := info.State.LastSeq; seq >= info.State.FirstSeq && len(out) < limit; seq-- {
+	maxScan := max(limit*20, 2000)
+	scanned := 0
+	for seq := info.State.LastSeq; seq >= info.State.FirstSeq && len(out) < limit && scanned < maxScan; seq-- {
+		scanned++
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}

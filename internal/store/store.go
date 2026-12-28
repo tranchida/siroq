@@ -205,6 +205,7 @@ type Store interface {
 	InsertAuditBatch(ctx context.Context, exchanges []AuditExchange) error
 	GetAuditExchange(ctx context.Context, id string) (*AuditExchange, error)
 	QueryAuditExchanges(ctx context.Context, filter AuditFilter) (*AuditPage, error)
+	CountAuditByStatus(ctx context.Context) (map[string]int64, error)
 	MarkAuditExchangeReplayed(ctx context.Context, id, replayedBy string) error
 	PurgeAuditBefore(ctx context.Context, cutoff time.Time, mediationName string) (*PurgeResult, error)
 

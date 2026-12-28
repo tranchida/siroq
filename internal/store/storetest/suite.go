@@ -434,6 +434,15 @@ func RunStoreSuite(t *testing.T, newStore func(t *testing.T) store.Store) {
 		if paged.Total != 3 || len(paged.Exchanges) != 1 || paged.Exchanges[0].ID != "ex-b" {
 			t.Fatalf("pagination result = %+v", paged)
 		}
+
+		// CountAuditByStatus aggregates counts in a single grouped query
+		counts, err := st.CountAuditByStatus(ctx)
+		if err != nil {
+			t.Fatalf("CountAuditByStatus() error = %v", err)
+		}
+		if counts[store.AuditStatusOK] != 1 || counts[store.AuditStatusDLQ] != 1 || counts[store.AuditStatusError] != 1 {
+			t.Fatalf("CountAuditByStatus() = %+v, want OK=1 DLQ=1 ERROR=1", counts)
+		}
 	})
 
 	t.Run("AuditMarkReplayed", func(t *testing.T) {

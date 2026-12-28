@@ -59,7 +59,8 @@ func (h *Handler) handleEventsStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Disable the HTTP server's WriteTimeout for this long-lived SSE response.
+	// Disable the HTTP server's WriteTimeout while idle; each snapshot write sets a
+	// bounded deadline so half-open client sockets cannot wedge SSE goroutines.
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{})
 
@@ -72,8 +73,14 @@ func (h *Handler) handleEventsStream(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	pushSnapshot := func() bool {
-		data, err := h.loadDashboardData(ctx)
+		snapCtx, snapCancel := context.WithTimeout(ctx, 5*time.Second)
+		defer snapCancel()
+
+		data, err := h.loadDashboardData(snapCtx)
 		if err != nil {
+			if ctx.Err() != nil {
+				return false
+			}
 			h.logger.Warn("failed loading dashboard snapshot for SSE", "error", err)
 			return true
 		}
@@ -89,8 +96,11 @@ func (h *Handler) handleEventsStream(w http.ResponseWriter, r *http.Request) {
 			{"sse-heartbeat", SSEHeartbeatBadge(time.Now().UTC())},
 		}
 
+		_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()
+
 		for _, f := range fragments {
-			htmlStr, rErr := renderComponentToString(ctx, f.comp)
+			htmlStr, rErr := renderComponentToString(snapCtx, f.comp)
 			if rErr != nil {
 				continue
 			}

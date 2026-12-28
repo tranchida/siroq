@@ -194,6 +194,16 @@ This extension adds support for Server Sent Events to htmx.  See /www/extensions
   }
 
   function ensureEventSource(elt, url, retryCount) {
+    var existing = api.getInternalData(elt).sseEventSource
+    if (existing) {
+      if (existing.readyState !== EventSource.CLOSED) {
+        return
+      }
+      try {
+        existing.close()
+      } catch (_) {}
+    }
+
     var source = htmx.createEventSource(url)
 
     source.onerror = function(err) {

@@ -445,4 +445,15 @@ func TestAllInOneWebConsoleAndAPI(t *testing.T) {
 			t.Fatalf("GET %s = %d (len=%d), want 200 non-empty", path, resp.StatusCode, len(body))
 		}
 	}
+
+	// Open an active SSE stream and verify Shutdown terminates it promptly without hanging.
+	sseResp, err := http.Get(baseURL + "/ui/events/stream") // #nosec G107 -- local ephemeral test server
+	if err != nil {
+		t.Fatalf("GET /ui/events/stream error = %v", err)
+	}
+	defer sseResp.Body.Close()
+	buf := make([]byte, 64)
+	if _, err := sseResp.Body.Read(buf); err != nil {
+		t.Fatalf("reading initial SSE chunk: %v", err)
+	}
 }

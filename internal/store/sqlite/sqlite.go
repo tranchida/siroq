@@ -1151,6 +1151,30 @@ func (s *Store) QueryAuditExchanges(ctx context.Context, filter store.AuditFilte
 	}, nil
 }
 
+// CountAuditByStatus returns the number of persisted audit exchanges grouped by status
+// in a single query.
+func (s *Store) CountAuditByStatus(ctx context.Context) (map[string]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT status, COUNT(*) FROM audit_exchanges GROUP BY status`)
+	if err != nil {
+		return nil, fmt.Errorf("counting audit exchanges by status: %w", err)
+	}
+	defer rows.Close()
+
+	counts := make(map[string]int64, 4)
+	for rows.Next() {
+		var status string
+		var cnt int64
+		if err := rows.Scan(&status, &cnt); err != nil {
+			return nil, fmt.Errorf("scanning audit status count: %w", err)
+		}
+		counts[status] = cnt
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating audit status counts: %w", err)
+	}
+	return counts, nil
+}
+
 // MarkAuditExchangeReplayed marks an existing audit exchange as REPLAYED.
 func (s *Store) MarkAuditExchangeReplayed(ctx context.Context, id, replayedBy string) error {
 	res, err := s.db.ExecContext(

@@ -598,32 +598,20 @@ func (s *Service) TransferStreamMessage(ctx context.Context, req broker.Transfer
 
 // AuditStats returns total and per-status counts of persisted audit exchanges.
 func (s *Service) AuditStats(ctx context.Context) (*AuditStats, error) {
-	all, err := s.store.QueryAuditExchanges(ctx, store.AuditFilter{Limit: 1})
+	counts, err := s.store.CountAuditByStatus(ctx)
 	if err != nil {
 		return nil, err
 	}
-	okPage, err := s.store.QueryAuditExchanges(ctx, store.AuditFilter{Status: store.AuditStatusOK, Limit: 1})
-	if err != nil {
-		return nil, err
-	}
-	errPage, err := s.store.QueryAuditExchanges(ctx, store.AuditFilter{Status: store.AuditStatusError, Limit: 1})
-	if err != nil {
-		return nil, err
-	}
-	dlqPage, err := s.store.QueryAuditExchanges(ctx, store.AuditFilter{Status: store.AuditStatusDLQ, Limit: 1})
-	if err != nil {
-		return nil, err
-	}
-	repPage, err := s.store.QueryAuditExchanges(ctx, store.AuditFilter{Status: store.AuditStatusReplayed, Limit: 1})
-	if err != nil {
-		return nil, err
+	var total int64
+	for _, n := range counts {
+		total += n
 	}
 	return &AuditStats{
-		Total:    all.Total,
-		OK:       okPage.Total,
-		Error:    errPage.Total,
-		DLQ:      dlqPage.Total,
-		Replayed: repPage.Total,
+		Total:    total,
+		OK:       counts[store.AuditStatusOK],
+		Error:    counts[store.AuditStatusError],
+		DLQ:      counts[store.AuditStatusDLQ],
+		Replayed: counts[store.AuditStatusReplayed],
 	}, nil
 }
 
