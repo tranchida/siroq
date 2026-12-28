@@ -116,6 +116,7 @@ func TestWebConsoleEndToEndWorkflow(t *testing.T) {
 
 	for _, asset := range []string{
 		"/static/css/app.css",
+		"/static/css/theme.css",
 		"/static/vendor/htmx.min.js",
 		"/static/vendor/htmx-ext-sse.js",
 		"/static/vendor/alpine.min.js",

@@ -154,4 +154,12 @@
       showToast({ message: (label || "Copié") + " dans le presse-papiers", kind: "ok" });
     });
   };
+
+  window.siroqToggleTheme = function () {
+    var root = document.documentElement;
+    var isDark = root.classList.toggle("dark");
+    try {
+      localStorage.setItem("siroq-theme", isDark ? "dark" : "light");
+    } catch (e) {}
+  };
 })();

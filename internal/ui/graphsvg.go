@@ -303,22 +303,22 @@ func (b *svgBuilder) drawNode(d GraphNodeDetail, x, y int) {
 	kindLabel := truncateMiddle(d.Kind, 18)
 	pillW := min(max(len(kindLabel)*6+14, 42), 116)
 	fmt.Fprintf(&b.elems,
-		`<rect x="%d" y="%d" width="%d" height="17" rx="3" fill="%s"/>`,
+		`<rect class="node-pill-bg" x="%d" y="%d" width="%d" height="17" rx="3" fill="%s"/>`,
 		x+12, y+8, pillW, badgeBg,
 	)
 	fmt.Fprintf(&b.elems,
-		`<text x="%d" y="%d" font-size="10" font-weight="600" fill="%s" font-family="IBM Plex Mono, monospace">%s</text>`,
+		`<text class="node-pill-text" x="%d" y="%d" font-size="10" font-weight="600" fill="%s" font-family="IBM Plex Mono, monospace">%s</text>`,
 		x+18, y+20, badgeText, html.EscapeString(kindLabel),
 	)
 	// Primary label
 	fmt.Fprintf(&b.elems,
-		`<text x="%d" y="%d" font-size="12" font-weight="600" fill="#12171D" font-family="IBM Plex Sans, sans-serif">%s</text>`,
+		`<text class="node-title" x="%d" y="%d" font-size="12" font-weight="600" fill="#12171D" font-family="IBM Plex Sans, sans-serif">%s</text>`,
 		x+12, y+40, html.EscapeString(truncateMiddle(d.Label, 24)),
 	)
 	// Subtitle (URI / expression / ref)
 	if d.Subtitle != "" {
 		fmt.Fprintf(&b.elems,
-			`<text x="%d" y="%d" font-size="10.5" fill="#576371" font-family="IBM Plex Mono, monospace">%s</text>`,
+			`<text class="node-subtitle" x="%d" y="%d" font-size="10.5" fill="#576371" font-family="IBM Plex Mono, monospace">%s</text>`,
 			x+12, y+54, html.EscapeString(truncateMiddle(d.Subtitle, 26)),
 		)
 	}
@@ -328,7 +328,7 @@ func (b *svgBuilder) drawNode(d GraphNodeDetail, x, y int) {
 func (b *svgBuilder) drawEdge(x1, y1, x2, y2 int, label string) {
 	midX := (x1 + x2) / 2
 	fmt.Fprintf(&b.edges,
-		`<path d="M %d %d C %d %d, %d %d, %d %d" fill="none" stroke="#8C99A8" stroke-width="1.5" marker-end="url(#siroq-arrow)"/>`,
+		`<path class="siroq-edge" d="M %d %d C %d %d, %d %d, %d %d" fill="none" stroke="#8C99A8" stroke-width="1.5" marker-end="url(#siroq-arrow)"/>`,
 		x1, y1, midX, y1, midX, y2, x2-2, y2,
 	)
 	if label != "" {
@@ -338,7 +338,7 @@ func (b *svgBuilder) drawEdge(x1, y1, x2, y2 int, label string) {
 			lblY = y2 - 6
 		}
 		fmt.Fprintf(&b.edges,
-			`<text x="%d" y="%d" text-anchor="middle" font-size="9.5" fill="#576371" font-family="IBM Plex Mono, monospace">%s</text>`,
+			`<text class="siroq-edge-label" x="%d" y="%d" text-anchor="middle" font-size="9.5" fill="#576371" font-family="IBM Plex Mono, monospace">%s</text>`,
 			lblX, lblY, html.EscapeString(truncateMiddle(label, 24)),
 		)
 	}

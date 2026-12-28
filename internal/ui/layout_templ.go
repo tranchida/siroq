@@ -37,7 +37,7 @@ func Layout(meta PageMeta) templ.Component {
 			templ_7745c5c3_Var1 = templ.NopComponent
 		}
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<!doctype html><html lang=\"fr\" class=\"h-full\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<!doctype html><html lang=\"fr\" class=\"h-full dark\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -50,7 +50,7 @@ func Layout(meta PageMeta) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, " — Siroq</title><link rel=\"stylesheet\" href=\"/static/css/app.css\"><script src=\"/static/vendor/htmx.min.js\"></script><script src=\"/static/vendor/htmx-ext-sse.js\"></script><script src=\"/static/vendor/panzoom.min.js\" defer></script><script src=\"/static/vendor/codemirror-yaml.min.js\" defer></script><script src=\"/static/vendor/alpine.min.js\" defer></script><script src=\"/static/js/console.js\" defer></script></head><body class=\"h-full bg-[#F6F7F9] text-[#12171D] text-sm leading-normal\" x-data=\"{ mobileNav: false, drawerOpen: false, drawerTitle: 'Inspecteur' }\" @siroq-open-drawer.window=\"drawerOpen = true; if ($event.detail && $event.detail.title) { drawerTitle = $event.detail.title; }\" @keydown.escape.window=\"drawerOpen = false; mobileNav = false\"><div class=\"min-h-full flex\"><!-- Mobile nav overlay --><div x-show=\"mobileNav\" x-transition.opacity @click=\"mobileNav = false\" class=\"fixed inset-0 z-30 bg-[#12171D]/30 lg:hidden\" style=\"display:none\"></div><!-- Persistent Operational Rail --><aside :class=\"mobileNav ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'\" class=\"fixed inset-y-0 left-0 z-40 w-56 bg-[#FFFFFF] border-r border-[#DCE1E7] flex flex-col transition-transform duration-150 lg:static lg:shrink-0\"><div class=\"h-13 px-4 border-b border-[#DCE1E7] flex items-center justify-between\"><a href=\"/ui/\" class=\"flex items-center gap-2.5 group\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" aria-hidden=\"true\" class=\"shrink-0\"><rect x=\"1\" y=\"1\" width=\"22\" height=\"22\" rx=\"4\" fill=\"#FDF3EC\" stroke=\"#C45A11\" stroke-width=\"1.5\"></rect> <path d=\"M5.5 8.5H15.5L13 6\" stroke=\"#C45A11\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path> <path d=\"M5.5 12.5H18.5L16 10\" stroke=\"#12171D\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path> <path d=\"M5.5 16.5H12.5\" stroke=\"#576371\" stroke-width=\"1.75\" stroke-linecap=\"round\"></path></svg><div><div class=\"font-semibold text-[15px] tracking-tight text-[#12171D] leading-tight\">Siroq</div><div class=\"text-[11px] text-[#576371] font-mono leading-tight\">ESB Console</div></div></a> <button type=\"button\" @click=\"mobileNav = false\" class=\"lg:hidden p-1 text-[#576371] hover:text-[#12171D]\" aria-label=\"Fermer le menu\">✕</button></div><nav class=\"flex-1 py-3 px-2 space-y-0.5\" aria-label=\"Navigation principale\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, " — Siroq</title><script>\n\t\t\t\t(function(){try{var t=localStorage.getItem(\"siroq-theme\");if(t===\"light\"){document.documentElement.classList.remove(\"dark\");}else{document.documentElement.classList.add(\"dark\");}}catch(e){}})();\n\t\t\t</script><link rel=\"stylesheet\" href=\"/static/css/app.css\"><link rel=\"stylesheet\" href=\"/static/css/theme.css\"><script src=\"/static/vendor/htmx.min.js\"></script><script src=\"/static/vendor/htmx-ext-sse.js\"></script><script src=\"/static/vendor/panzoom.min.js\" defer></script><script src=\"/static/vendor/codemirror-yaml.min.js\" defer></script><script src=\"/static/vendor/alpine.min.js\" defer></script><script src=\"/static/js/console.js\" defer></script></head><body class=\"h-full bg-[#F6F7F9] text-[#12171D] text-sm leading-normal\" x-data=\"{ mobileNav: false, drawerOpen: false, drawerTitle: 'Inspecteur' }\" @siroq-open-drawer.window=\"drawerOpen = true; if ($event.detail && $event.detail.title) { drawerTitle = $event.detail.title; }\" @keydown.escape.window=\"drawerOpen = false; mobileNav = false\"><div class=\"min-h-full flex\"><!-- Mobile nav overlay --><div x-show=\"mobileNav\" x-transition.opacity @click=\"mobileNav = false\" class=\"fixed inset-0 z-30 bg-[#12171D]/30 lg:hidden\" style=\"display:none\"></div><!-- Persistent Operational Rail --><aside :class=\"mobileNav ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'\" class=\"fixed inset-y-0 left-0 z-40 w-56 bg-[#FFFFFF] border-r border-[#DCE1E7] flex flex-col transition-transform duration-150 lg:static lg:shrink-0\"><div class=\"h-13 px-4 border-b border-[#DCE1E7] flex items-center justify-between\"><a href=\"/ui/\" class=\"flex items-center gap-2.5 group\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" aria-hidden=\"true\" class=\"shrink-0\"><rect class=\"siroq-logo-box\" x=\"1\" y=\"1\" width=\"22\" height=\"22\" rx=\"4\" fill=\"#FDF3EC\" stroke=\"#C45A11\" stroke-width=\"1.5\"></rect> <path d=\"M5.5 8.5H15.5L13 6\" stroke=\"#C45A11\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path> <path class=\"siroq-logo-mid\" d=\"M5.5 12.5H18.5L16 10\" stroke=\"#12171D\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path> <path class=\"siroq-logo-sub\" d=\"M5.5 16.5H12.5\" stroke=\"#576371\" stroke-width=\"1.75\" stroke-linecap=\"round\"></path></svg><div><div class=\"font-semibold text-[15px] tracking-tight text-[#12171D] leading-tight\">Siroq</div><div class=\"text-[11px] text-[#576371] font-mono leading-tight\">ESB Console</div></div></a> <button type=\"button\" @click=\"mobileNav = false\" class=\"lg:hidden p-1 text-[#576371] hover:text-[#12171D]\" aria-label=\"Fermer le menu\">✕</button></div><nav class=\"flex-1 py-3 px-2 space-y-0.5\" aria-label=\"Navigation principale\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -85,7 +85,7 @@ func Layout(meta PageMeta) templ.Component {
 		var templ_7745c5c3_Var3 string
 		templ_7745c5c3_Var3, templ_7745c5c3_Err = templ.JoinStringErrs(meta.Version)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 77, Col: 60}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 81, Col: 60}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var3))
 		if templ_7745c5c3_Err != nil {
@@ -98,13 +98,13 @@ func Layout(meta PageMeta) templ.Component {
 		var templ_7745c5c3_Var4 string
 		templ_7745c5c3_Var4, templ_7745c5c3_Err = templ.JoinStringErrs(meta.Title)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 102, Col: 81}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 106, Col: 81}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var4))
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "</h1></div><div class=\"flex items-center gap-3 text-xs text-[#576371] shrink-0\"><span class=\"hidden sm:inline font-mono\">NATS JetStream + GoCamel</span> ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "</h1></div><div class=\"flex items-center gap-3 text-xs text-[#576371] shrink-0\"><span class=\"hidden sm:inline font-mono\">NATS JetStream + GoCamel</span> <button type=\"button\" onclick=\"window.siroqToggleTheme && window.siroqToggleTheme()\" title=\"Basculer thème clair / sombre\" aria-label=\"Basculer thème clair / sombre\" class=\"inline-flex items-center gap-1.5 px-2 py-1 rounded border border-[#DCE1E7] bg-[#FFFFFF] text-xs text-[#576371] hover:text-[#12171D] hover:bg-[#F6F7F9]\"><span class=\"theme-icon-sun items-center gap-1\"><svg class=\"w-3.5 h-3.5\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><circle cx=\"10\" cy=\"10\" r=\"3.5\"></circle><path d=\"M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4\" stroke-linecap=\"round\"></path></svg> <span class=\"hidden sm:inline\">Clair</span></span> <span class=\"theme-icon-moon items-center gap-1\"><svg class=\"w-3.5 h-3.5\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M16.2 12.6A6.5 6.5 0 017.4 3.8a6.8 6.8 0 108.8 8.8z\" stroke-linejoin=\"round\"></path></svg> <span class=\"hidden sm:inline\">Sombre</span></span></button> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -116,7 +116,7 @@ func Layout(meta PageMeta) templ.Component {
 			var templ_7745c5c3_Var5 string
 			templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(claims.Username)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 108, Col: 32}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 128, Col: 32}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 			if templ_7745c5c3_Err != nil {
@@ -129,7 +129,7 @@ func Layout(meta PageMeta) templ.Component {
 			var templ_7745c5c3_Var6 string
 			templ_7745c5c3_Var6, templ_7745c5c3_Err = templ.JoinStringErrs(string(claims.Role))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 109, Col: 60}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 129, Col: 60}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var6))
 			if templ_7745c5c3_Err != nil {
@@ -191,7 +191,7 @@ func navItem(href, label, key, active string) templ.Component {
 		var templ_7745c5c3_Var9 templ.SafeURL
 		templ_7745c5c3_Var9, templ_7745c5c3_Err = templ.JoinURLErrs(templ.SafeURL(href))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 169, Col: 28}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 189, Col: 28}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var9))
 		if templ_7745c5c3_Err != nil {
@@ -225,7 +225,7 @@ func navItem(href, label, key, active string) templ.Component {
 		var templ_7745c5c3_Var11 string
 		templ_7745c5c3_Var11, templ_7745c5c3_Err = templ.JoinStringErrs(label)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 175, Col: 15}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 195, Col: 15}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var11))
 		if templ_7745c5c3_Err != nil {
@@ -364,7 +364,7 @@ func StatusBadge(status string) templ.Component {
 		var templ_7745c5c3_Var18 string
 		templ_7745c5c3_Var18, templ_7745c5c3_Err = templ.JoinStringErrs(status)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 199, Col: 10}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 219, Col: 10}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var18))
 		if templ_7745c5c3_Err != nil {
@@ -436,7 +436,7 @@ func EmptyState(title, description string) templ.Component {
 		var templ_7745c5c3_Var20 string
 		templ_7745c5c3_Var20, templ_7745c5c3_Err = templ.JoinStringErrs(title)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 235, Col: 55}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 255, Col: 55}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var20))
 		if templ_7745c5c3_Err != nil {
@@ -454,7 +454,7 @@ func EmptyState(title, description string) templ.Component {
 			var templ_7745c5c3_Var21 string
 			templ_7745c5c3_Var21, templ_7745c5c3_Err = templ.JoinStringErrs(description)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 237, Col: 72}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 257, Col: 72}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var21))
 			if templ_7745c5c3_Err != nil {
@@ -526,7 +526,7 @@ func ActionAlertPartial(a ActionAlert) templ.Component {
 			var templ_7745c5c3_Var25 string
 			templ_7745c5c3_Var25, templ_7745c5c3_Err = templ.JoinStringErrs(a.Title)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 248, Col: 40}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 268, Col: 40}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var25))
 			if templ_7745c5c3_Err != nil {
@@ -544,7 +544,7 @@ func ActionAlertPartial(a ActionAlert) templ.Component {
 		var templ_7745c5c3_Var26 string
 		templ_7745c5c3_Var26, templ_7745c5c3_Err = templ.JoinStringErrs(a.Message)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 250, Col: 39}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 270, Col: 39}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var26))
 		if templ_7745c5c3_Err != nil {
@@ -562,7 +562,7 @@ func ActionAlertPartial(a ActionAlert) templ.Component {
 			var templ_7745c5c3_Var27 string
 			templ_7745c5c3_Var27, templ_7745c5c3_Err = templ.JoinStringErrs(a.DrawerURL)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 255, Col: 24}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 275, Col: 24}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var27))
 			if templ_7745c5c3_Err != nil {
@@ -575,7 +575,7 @@ func ActionAlertPartial(a ActionAlert) templ.Component {
 			var templ_7745c5c3_Var28 string
 			templ_7745c5c3_Var28, templ_7745c5c3_Err = templ.JoinStringErrs(a.LinkLabel)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 261, Col: 17}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 281, Col: 17}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var28))
 			if templ_7745c5c3_Err != nil {
@@ -593,7 +593,7 @@ func ActionAlertPartial(a ActionAlert) templ.Component {
 			var templ_7745c5c3_Var29 templ.SafeURL
 			templ_7745c5c3_Var29, templ_7745c5c3_Err = templ.JoinURLErrs(templ.SafeURL(a.LinkHref))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 264, Col: 38}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 284, Col: 38}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var29))
 			if templ_7745c5c3_Err != nil {
@@ -606,7 +606,7 @@ func ActionAlertPartial(a ActionAlert) templ.Component {
 			var templ_7745c5c3_Var30 string
 			templ_7745c5c3_Var30, templ_7745c5c3_Err = templ.JoinStringErrs(a.LinkLabel)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 264, Col: 93}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 284, Col: 93}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var30))
 			if templ_7745c5c3_Err != nil {
@@ -653,7 +653,7 @@ func SSEHeartbeatBadge(ts time.Time) templ.Component {
 		var templ_7745c5c3_Var32 string
 		templ_7745c5c3_Var32, templ_7745c5c3_Err = templ.JoinStringErrs(ts.UTC().Format("15:04:05"))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 273, Col: 83}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `layout.templ`, Line: 293, Col: 83}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var32))
 		if templ_7745c5c3_Err != nil {

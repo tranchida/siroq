@@ -29,14 +29,14 @@ func LoginPage(version string, errMsg string, hasOIDC bool) templ.Component {
 			templ_7745c5c3_Var1 = templ.NopComponent
 		}
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<!doctype html><html lang=\"fr\" class=\"h-full\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Connexion — Siroq</title><link rel=\"stylesheet\" href=\"/static/css/app.css\"></head><body class=\"h-full bg-[#F6F7F9] text-[#12171D] text-sm flex items-center justify-center p-4\"><div class=\"w-full max-w-sm siroq-panel p-6 space-y-5\"><div class=\"flex items-center gap-2.5\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" aria-hidden=\"true\" class=\"shrink-0\"><rect x=\"1\" y=\"1\" width=\"22\" height=\"22\" rx=\"4\" fill=\"#FDF3EC\" stroke=\"#C45A11\" stroke-width=\"1.5\"></rect> <path d=\"M5.5 8.5H15.5L13 6\" stroke=\"#C45A11\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path> <path d=\"M5.5 12.5H18.5L16 10\" stroke=\"#12171D\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path> <path d=\"M5.5 16.5H12.5\" stroke=\"#576371\" stroke-width=\"1.75\" stroke-linecap=\"round\"></path></svg><div><div class=\"font-semibold text-[15px] tracking-tight text-[#12171D] leading-tight\">Siroq ESB</div><div class=\"text-[11px] text-[#576371] font-mono leading-tight\">Console d'administration · ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<!doctype html><html lang=\"fr\" class=\"h-full dark\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Connexion — Siroq</title><script>\n\t\t\t\t(function(){try{var t=localStorage.getItem(\"siroq-theme\");if(t===\"light\"){document.documentElement.classList.remove(\"dark\");}else{document.documentElement.classList.add(\"dark\");}}catch(e){}})();\n\t\t\t</script><link rel=\"stylesheet\" href=\"/static/css/app.css\"><link rel=\"stylesheet\" href=\"/static/css/theme.css\"></head><body class=\"h-full bg-[#F6F7F9] text-[#12171D] text-sm flex items-center justify-center p-4\"><div class=\"w-full max-w-sm siroq-panel p-6 space-y-5\"><div class=\"flex items-center gap-2.5\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" aria-hidden=\"true\" class=\"shrink-0\"><rect class=\"siroq-logo-box\" x=\"1\" y=\"1\" width=\"22\" height=\"22\" rx=\"4\" fill=\"#FDF3EC\" stroke=\"#C45A11\" stroke-width=\"1.5\"></rect> <path d=\"M5.5 8.5H15.5L13 6\" stroke=\"#C45A11\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path> <path class=\"siroq-logo-mid\" d=\"M5.5 12.5H18.5L16 10\" stroke=\"#12171D\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path> <path class=\"siroq-logo-sub\" d=\"M5.5 16.5H12.5\" stroke=\"#576371\" stroke-width=\"1.75\" stroke-linecap=\"round\"></path></svg><div><div class=\"font-semibold text-[15px] tracking-tight text-[#12171D] leading-tight\">Siroq ESB</div><div class=\"text-[11px] text-[#576371] font-mono leading-tight\">Console d'administration · ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var2 string
 		templ_7745c5c3_Var2, templ_7745c5c3_Err = templ.JoinStringErrs(version)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `login.templ`, Line: 23, Col: 107}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `login.templ`, Line: 27, Col: 107}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var2))
 		if templ_7745c5c3_Err != nil {
@@ -54,7 +54,7 @@ func LoginPage(version string, errMsg string, hasOIDC bool) templ.Component {
 			var templ_7745c5c3_Var3 string
 			templ_7745c5c3_Var3, templ_7745c5c3_Err = templ.JoinStringErrs(errMsg)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `login.templ`, Line: 29, Col: 14}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `login.templ`, Line: 33, Col: 14}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var3))
 			if templ_7745c5c3_Err != nil {

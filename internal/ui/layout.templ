@@ -10,12 +10,16 @@ import (
 
 templ Layout(meta PageMeta) {
 	<!DOCTYPE html>
-	<html lang="fr" class="h-full">
+	<html lang="fr" class="h-full dark">
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
 			<title>{ meta.Title } — Siroq</title>
+			<script>
+				(function(){try{var t=localStorage.getItem("siroq-theme");if(t==="light"){document.documentElement.classList.remove("dark");}else{document.documentElement.classList.add("dark");}}catch(e){}})();
+			</script>
 			<link rel="stylesheet" href="/static/css/app.css"/>
+			<link rel="stylesheet" href="/static/css/theme.css"/>
 			<script src="/static/vendor/htmx.min.js"></script>
 			<script src="/static/vendor/htmx-ext-sse.js"></script>
 			<script src="/static/vendor/panzoom.min.js" defer></script>
@@ -47,10 +51,10 @@ templ Layout(meta PageMeta) {
 					<div class="h-13 px-4 border-b border-[#DCE1E7] flex items-center justify-between">
 						<a href="/ui/" class="flex items-center gap-2.5 group">
 							<svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true" class="shrink-0">
-								<rect x="1" y="1" width="22" height="22" rx="4" fill="#FDF3EC" stroke="#C45A11" stroke-width="1.5"></rect>
+								<rect class="siroq-logo-box" x="1" y="1" width="22" height="22" rx="4" fill="#FDF3EC" stroke="#C45A11" stroke-width="1.5"></rect>
 								<path d="M5.5 8.5H15.5L13 6" stroke="#C45A11" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"></path>
-								<path d="M5.5 12.5H18.5L16 10" stroke="#12171D" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"></path>
-								<path d="M5.5 16.5H12.5" stroke="#576371" stroke-width="1.75" stroke-linecap="round"></path>
+								<path class="siroq-logo-mid" d="M5.5 12.5H18.5L16 10" stroke="#12171D" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"></path>
+								<path class="siroq-logo-sub" d="M5.5 16.5H12.5" stroke="#576371" stroke-width="1.75" stroke-linecap="round"></path>
 							</svg>
 							<div>
 								<div class="font-semibold text-[15px] tracking-tight text-[#12171D] leading-tight">Siroq</div>
@@ -103,6 +107,22 @@ templ Layout(meta PageMeta) {
 						</div>
 						<div class="flex items-center gap-3 text-xs text-[#576371] shrink-0">
 							<span class="hidden sm:inline font-mono">NATS JetStream + GoCamel</span>
+							<button
+								type="button"
+								onclick="window.siroqToggleTheme && window.siroqToggleTheme()"
+								title="Basculer thème clair / sombre"
+								aria-label="Basculer thème clair / sombre"
+								class="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-[#DCE1E7] bg-[#FFFFFF] text-xs text-[#576371] hover:text-[#12171D] hover:bg-[#F6F7F9]"
+							>
+								<span class="theme-icon-sun items-center gap-1">
+									<svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="3.5"></circle><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4" stroke-linecap="round"></path></svg>
+									<span class="hidden sm:inline">Clair</span>
+								</span>
+								<span class="theme-icon-moon items-center gap-1">
+									<svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M16.2 12.6A6.5 6.5 0 017.4 3.8a6.8 6.8 0 108.8 8.8z" stroke-linejoin="round"></path></svg>
+									<span class="hidden sm:inline">Sombre</span>
+								</span>
+							</button>
 							if claims := auth.ClaimsFromContext(ctx); claims != nil && claims.Subject != "local" {
 								<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#EFF2F5] font-mono text-[#12171D]">
 									<span>{ claims.Username }</span>
