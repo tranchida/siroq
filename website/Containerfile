@@ -1,0 +1,10 @@
+# Production static website image for siroq.tranchida.cloud (automatic HTTPS via Caddy).
+# Build: docker build -t siroq-website ./website
+# Run:   docker run -d --name siroq-web -p 80:80 -p 443:443 -v caddy_data:/data siroq-website
+
+FROM caddy:2.9.1-alpine
+
+COPY Caddyfile /etc/caddy/Caddyfile
+COPY index.html styles.css app.js favicon.svg /srv/
+
+EXPOSE 80 443

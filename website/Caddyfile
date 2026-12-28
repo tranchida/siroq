@@ -1,0 +1,15 @@
+siroq.tranchida.cloud {
+    root * /srv
+    encode zstd gzip
+    file_server
+
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+    }
+
+    @static path *.css *.js *.svg *.png *.ico *.woff2
+    header @static Cache-Control "public, max-age=86400"
+}

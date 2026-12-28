@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Siroq — Enterprise Service Bus in Go</title>
+  <meta name="description" content="Siroq is a single-binary Enterprise Service Bus written in Go on GoCamel and NATS JetStream. Hot-reload YAML and JavaScript mediations, full audit and replay, embedded Web Console, and 5 polyglot gRPC SDKs.">
+  <link rel="canonical" href="https://siroq.tranchida.cloud/">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://siroq.tranchida.cloud/">
+  <meta property="og:title" content="Siroq — Enterprise Service Bus in Go">
+  <meta property="og:description" content="Replace heavyweight Java ESB stacks with one Go binary: GoCamel routing, NATS JetStream durability, sandboxed JS logic, PII-masked audit, replay, and polyglot gRPC SDKs.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand" aria-label="Siroq home">
+        <svg width="28" height="28" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect x="1.5" y="1.5" width="29" height="29" rx="6" fill="#121923" stroke="#E2712B" stroke-width="2"></rect>
+          <path d="M7.5 11H21L17.5 7.5" stroke="#E2712B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+          <path d="M7.5 16.5H24.5L21 13" stroke="#EDF2F7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+          <path d="M7.5 22H16.5" stroke="#8899AE" stroke-width="2.2" stroke-linecap="round"></path>
+        </svg>
+        <span>Siroq</span>
+        <span class="brand-tag">v1.0</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a href="#comparison" data-i18n="nav.why">Why Siroq</a>
+        <a href="#mediations" data-i18n="nav.mediations">Mediations</a>
+        <a href="#sdks" data-i18n="nav.sdks">Polyglot SDKs</a>
+        <a href="#operations" data-i18n="nav.operations">Operations</a>
+        <a href="#deploy" data-i18n="nav.deploy">Deploy</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-lang="en" aria-pressed="true">EN</button>
+          <button type="button" class="lang-btn" data-lang="fr" aria-pressed="false">FR</button>
+        </div>
+        <a href="#deploy" class="btn btn-primary btn-sm" data-i18n="nav.cta">Start locally</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero with interactive live ESB flow simulator -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <h1 data-i18n="hero.title">Enterprise integration in a single Go binary.</h1>
+          <p class="hero-lead" data-i18n="hero.lead">
+            Siroq brings GoCamel routing, NATS JetStream durability, sandboxed JavaScript business logic, PII-masked audit, replay, and an embedded Web Console into one fast executable. Run locally in under a second or scale out across Kubernetes.
+          </p>
+          <div class="hero-cta">
+            <a href="#deploy" class="btn btn-primary" data-i18n="hero.ctaPrimary">Run in 30 seconds</a>
+            <a href="#mediations" class="btn btn-secondary" data-i18n="hero.ctaSecondary">Inspect a mediation</a>
+          </div>
+
+          <dl class="hero-specs">
+            <div class="spec-item">
+              <dt>&lt; 1s</dt>
+              <dd data-i18n="hero.spec1">Standalone boot with embedded NATS &amp; SQLite</dd>
+            </div>
+            <div class="spec-item">
+              <dt>1 ms</dt>
+              <dd data-i18n="hero.spec2">Offline mediation tests via siroq test</dd>
+            </div>
+            <div class="spec-item">
+              <dt>5 SDKs</dt>
+              <dd data-i18n="hero.spec3">Go, TypeScript, Python, Rust, and Java 21</dd>
+            </div>
+          </dl>
+        </div>
+
+        <!-- Interactive ESB Routing Simulator -->
+        <div class="sim-frame" aria-label="Interactive Siroq mediation simulator">
+          <div class="sim-topbar">
+            <span class="sim-status-pill">
+              <span class="sim-dot" aria-hidden="true"></span>
+              <span data-i18n="sim.title">orders-js-logic@1.0.0 — live trace</span>
+            </span>
+            <span>gRPC + JetStream</span>
+          </div>
+
+          <div class="sim-controls">
+            <div class="sim-actions">
+              <button type="button" class="sim-btn is-primary" id="sim-vip" data-i18n="sim.btnVip">Send VIP order</button>
+              <button type="button" class="sim-btn is-danger" id="sim-err" data-i18n="sim.btnErr">Send invalid order</button>
+              <button type="button" class="sim-btn is-replay" id="sim-replay" disabled data-i18n="sim.btnReplay">Replay from DLQ</button>
+            </div>
+          </div>
+
+          <div class="sim-stage">
+            <svg class="sim-svg" viewBox="0 0 600 220" role="img" aria-label="Siroq message pipeline diagram">
+              <defs>
+                <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#465B75"/>
+                </marker>
+                <marker id="arr-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#2EC486"/>
+                </marker>
+                <marker id="arr-err" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#F26464"/>
+                </marker>
+              </defs>
+
+              <!-- Edges -->
+              <path id="edge-gw-js" class="sim-edge" d="M 140 62 L 194 62" marker-end="url(#arr)"/>
+              <path id="edge-js-eng" class="sim-edge" d="M 326 62 L 380 62" marker-end="url(#arr)"/>
+              <path id="edge-eng-vip" class="sim-edge" d="M 456 96 L 456 138" marker-end="url(#arr)"/>
+              <path id="edge-eng-dlq" class="sim-edge" d="M 380 82 C 338 82, 338 168, 296 168" marker-end="url(#arr)"/>
+              <path id="edge-audit" class="sim-edge" d="M 228 168 L 146 168" marker-end="url(#arr)"/>
+
+              <!-- Node 1: SDK Gateway -->
+              <g id="node-gw" class="sim-node">
+                <rect class="node-card" x="14" y="28" width="126" height="68" rx="5"/>
+                <rect x="14" y="28" width="4" height="68" rx="2" fill="#E2712B"/>
+                <text x="26" y="48" font-size="9.5" fill="#E2712B" font-family="IBM Plex Mono, monospace">gRPC Gateway</text>
+                <text x="26" y="67" font-size="12" font-weight="600" fill="#EDF2F7" font-family="IBM Plex Sans, sans-serif">SDK Publish</text>
+                <text x="26" y="83" font-size="9.5" fill="#8899AE" font-family="IBM Plex Mono, monospace">Envelope v1</text>
+              </g>
+
+              <!-- Node 2: JetStream -->
+              <g id="node-js" class="sim-node">
+                <rect class="node-card" x="196" y="28" width="130" height="68" rx="5"/>
+                <rect x="196" y="28" width="4" height="68" rx="2" fill="#3B82F6"/>
+                <text x="208" y="48" font-size="9.5" fill="#7CC0FF" font-family="IBM Plex Mono, monospace">SIROQ_MSG</text>
+                <text x="208" y="67" font-size="12" font-weight="600" fill="#EDF2F7" font-family="IBM Plex Sans, sans-serif">NATS JetStream</text>
+                <text x="208" y="83" font-size="9.5" fill="#8899AE" font-family="IBM Plex Mono, monospace">orders.in</text>
+              </g>
+
+              <!-- Node 3: Engine YAML + JS -->
+              <g id="node-eng" class="sim-node">
+                <rect class="node-card" x="382" y="28" width="198" height="68" rx="5"/>
+                <rect x="382" y="28" width="4" height="68" rx="2" fill="#2EC486"/>
+                <text x="394" y="48" font-size="9.5" fill="#7EE2B8" font-family="IBM Plex Mono, monospace">Engine (YAML + goja JS)</text>
+                <text x="394" y="67" font-size="12" font-weight="600" fill="#EDF2F7" font-family="IBM Plex Sans, sans-serif">script:enrich → choice</text>
+                <text x="394" y="83" font-size="9.5" fill="#8899AE" font-family="IBM Plex Mono, monospace">PII mask + OTel span</text>
+              </g>
+
+              <!-- Node 4: Output Stream -->
+              <g id="node-out" class="sim-node">
+                <rect class="node-card" x="382" y="140" width="198" height="58" rx="5"/>
+                <rect x="382" y="140" width="4" height="58" rx="2" fill="#2EC486"/>
+                <text x="394" y="159" font-size="9.5" fill="#7EE2B8" font-family="IBM Plex Mono, monospace">Target Queue</text>
+                <text id="node-out-label" x="394" y="177" font-size="11.5" font-weight="600" fill="#EDF2F7" font-family="IBM Plex Mono, monospace">siroq.msg.orders.vip</text>
+              </g>
+
+              <!-- Node 5: DLQ -->
+              <g id="node-dlq" class="sim-node">
+                <rect class="node-card" x="172" y="140" width="124" height="58" rx="5"/>
+                <rect x="172" y="140" width="4" height="58" rx="2" fill="#F26464"/>
+                <text x="184" y="159" font-size="9.5" fill="#FCA5A5" font-family="IBM Plex Mono, monospace">SIROQ_DLQ</text>
+                <text x="184" y="177" font-size="11.5" font-weight="600" fill="#EDF2F7" font-family="IBM Plex Sans, sans-serif">Dead Letter</text>
+              </g>
+
+              <!-- Node 6: Audit -->
+              <g id="node-audit" class="sim-node">
+                <rect class="node-card" x="14" y="140" width="130" height="58" rx="5"/>
+                <rect x="14" y="140" width="4" height="58" rx="2" fill="#F0A93B"/>
+                <text x="26" y="159" font-size="9.5" fill="#F6C177" font-family="IBM Plex Mono, monospace">SIROQ_AUDIT</text>
+                <text x="26" y="177" font-size="11.5" font-weight="600" fill="#EDF2F7" font-family="IBM Plex Sans, sans-serif">SQL / Postgres</text>
+              </g>
+
+              <!-- Animated packet indicator -->
+              <circle id="sim-packet" class="sim-packet" cx="77" cy="62" r="6" fill="#E2712B" stroke="#0B1017" stroke-width="2"/>
+            </svg>
+          </div>
+
+          <div class="sim-output">
+            <div class="sim-output-meta">
+              <span id="sim-badge" class="badge badge-ok">STATUS: OK · 1.4ms</span>
+              <span id="sim-trace" class="mono">corr=ord-8f2a · traceparent=00-4bf92f...</span>
+            </div>
+            <pre id="sim-json" class="sim-json">{
+  "destination": "siroq.msg.orders.vip",
+  "headers": { "X-Order-Tier": "VIP", "Authorization": "[MASKED]" },
+  "body": { "items": [{ "qty": 2, "price": 600 }], "totalHT": 1200, "totalTTC": 1440, "tier": "VIP" }
+}</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 1: Legacy Java ESB vs Siroq -->
+    <section id="comparison" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="compare.title">Built to replace sprawling Java ESB stacks</h2>
+          <p data-i18n="compare.lead">
+            Traditional integration platforms accumulate six separate systems just to move and audit a message. Siroq consolidates the full lifecycle into one operational model without giving up enterprise controls.
+          </p>
+        </div>
+
+        <div class="compare-wrap">
+          <table class="compare-table">
+            <thead>
+              <tr>
+                <th data-i18n="compare.colDim">Capability</th>
+                <th data-i18n="compare.colLegacy">Legacy Java ESB (ActiveMQ, Karaf, Camel, Kafka, Oracle)</th>
+                <th class="col-siroq" data-i18n="compare.colSiroq">Siroq (Go + GoCamel + NATS JetStream)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="col-dim" data-i18n="compare.r1Dim">Footprint &amp; startup</td>
+                <td class="col-legacy" data-i18n="compare.r1Legacy">Multiple JVMs, 4–16 GB RAM baseline, 30–120s cold boot</td>
+                <td class="col-siroq" data-i18n="compare.r1Siroq">Single static Go binary (&lt; 45 MB), ~50 MB RAM, boots in under 1 second</td>
+              </tr>
+              <tr>
+                <td class="col-dim" data-i18n="compare.r2Dim">Dynamic logic &amp; hot-reload</td>
+                <td class="col-legacy" data-i18n="compare.r2Legacy">OSGi bundles or JAR rebuilds, Maven pipelines, risky container restarts</td>
+                <td class="col-siroq" data-i18n="compare.r2Siroq">ZIP bundles with YAML routes and sandboxed JS (goja); atomic hot-reload and 1-click rollback with zero recompilation</td>
+              </tr>
+              <tr>
+                <td class="col-dim" data-i18n="compare.r3Dim">Local developer testing</td>
+                <td class="col-legacy" data-i18n="compare.r3Legacy">Heavy Docker Compose stacks or slow remote integration environments</td>
+                <td class="col-siroq" data-i18n="compare.r3Siroq">Offline <code>siroq test</code> runs YAML routes, JS logic, and mocked endpoints in milliseconds without NATS or Postgres</td>
+              </tr>
+              <tr>
+                <td class="col-dim" data-i18n="compare.r4Dim">Audit, PII &amp; replay</td>
+                <td class="col-legacy" data-i18n="compare.r4Legacy">Custom Kafka interceptors, ad-hoc scripts to re-inject failed payloads</td>
+                <td class="col-siroq" data-i18n="compare.r4Siroq">Built-in audit pipeline with JSONPath &amp; header PII masking, Claim-Check Object Store, payload edit &amp; replay, and queue copy/move</td>
+              </tr>
+              <tr>
+                <td class="col-dim" data-i18n="compare.r5Dim">High availability</td>
+                <td class="col-legacy" data-i18n="compare.r5Legacy">ZooKeeper or manual active/passive brokers for polling routes</td>
+                <td class="col-siroq" data-i18n="compare.r5Siroq">Stateless horizontal engines + automatic NATS KV leader election and failover for singleton polling routes (cron, SFTP, SQL, mail)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Mediations — YAML + JS (goja) + Offline Testing -->
+    <section id="mediations" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="med.title">Declarative routing, real business logic, millisecond tests</h2>
+          <p data-i18n="med.lead">
+            Package YAML EIPs and sandboxed JavaScript processors in one versioned ZIP bundle. Validate syntax, test every branch offline, and hot-deploy directly to running engines.
+          </p>
+        </div>
+
+        <div class="workbench-grid">
+          <ul class="feature-list">
+            <li class="is-highlight">
+              <h3 data-i18n="med.f1Title">GoCamel YAML DSL with 15+ connectors</h3>
+              <p data-i18n="med.f1Body">Route across NATS JetStream, HTTP, gRPC, Kafka, STOMP, SFTP, FTP, SMB, File, Mail, Redis, MongoDB, Cron, Telegram, and Webex with choice, split, doTry, enrich, wireTap, and dead-letter channels.</p>
+            </li>
+            <li>
+              <h3 data-i18n="med.f2Title">Sandboxed JavaScript processors (goja)</h3>
+              <p data-i18n="med.f2Body">Write clean ES modules under scripts/ with TypeScript definitions (siroq.d.ts). Pooled VMs, strict CPU timeouts, no OS/filesystem access, and live editing or version diffing in the Web Console.</p>
+            </li>
+            <li>
+              <h3 data-i18n="med.f3Title">Zero-infra testing with siroq test</h3>
+              <p data-i18n="med.f3Body">Declare input fixtures, mocked outbound endpoints, and JSON/header assertions in tests/*.test.yaml. Run the real engine pipeline in CI in milliseconds before anything touches staging.</p>
+            </li>
+          </ul>
+
+          <div class="code-window">
+            <div class="code-tabs">
+              <div class="tab-strip" role="tablist" aria-label="Mediation bundle files">
+                <button type="button" class="tab-btn" role="tab" data-bundle-tab="yaml" aria-selected="true">main.yaml</button>
+                <button type="button" class="tab-btn" role="tab" data-bundle-tab="js" aria-selected="false">enrich.js</button>
+                <button type="button" class="tab-btn" role="tab" data-bundle-tab="test" aria-selected="false">orders.test.yaml</button>
+                <button type="button" class="tab-btn" role="tab" data-bundle-tab="cli" aria-selected="false">siroq test</button>
+              </div>
+              <button type="button" class="copy-btn" data-copy-target="bundle-code" data-i18n="common.copy">Copy</button>
+            </div>
+            <pre id="bundle-code" class="code-body"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: Polyglot gRPC Gateway & 5 SDKs -->
+    <section id="sdks" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="sdk.title">One strict message contract across five languages</h2>
+          <p data-i18n="sdk.lead">
+            Applications never touch raw NATS subjects. Every producer and consumer connects through the Siroq gRPC Gateway (with HTTP/JSON fallback) using typed SDKs verified by a shared Compatibility Test Kit.
+          </p>
+        </div>
+
+        <div class="sdk-grid">
+          <div class="code-window">
+            <div class="code-tabs">
+              <div class="tab-strip" role="tablist" aria-label="SDK languages">
+                <button type="button" class="tab-btn" role="tab" data-sdk-tab="go" aria-selected="true">Go</button>
+                <button type="button" class="tab-btn" role="tab" data-sdk-tab="ts" aria-selected="false">TypeScript</button>
+                <button type="button" class="tab-btn" role="tab" data-sdk-tab="python" aria-selected="false">Python</button>
+                <button type="button" class="tab-btn" role="tab" data-sdk-tab="rust" aria-selected="false">Rust</button>
+                <button type="button" class="tab-btn" role="tab" data-sdk-tab="java" aria-selected="false">Java 21</button>
+              </div>
+              <button type="button" class="copy-btn" data-copy-target="sdk-code" data-i18n="common.copy">Copy</button>
+            </div>
+            <pre id="sdk-code" class="code-body"></pre>
+          </div>
+
+          <aside class="envelope-card">
+            <h3 data-i18n="sdk.envTitle">Canonical Envelope &amp; Gateway enforcement</h3>
+            <p data-i18n="sdk.envLead">
+              Every message is validated at the edge before entering JetStream, with scoped API keys, optional mTLS, destination ACLs, and automatic Claim-Check offloading for large payloads.
+            </p>
+            <dl class="envelope-fields">
+              <div class="envelope-row">
+                <dt>message_id</dt>
+                <dd data-i18n="sdk.f1">UUIDv7 generated automatically</dd>
+              </div>
+              <div class="envelope-row">
+                <dt>correlation_id</dt>
+                <dd data-i18n="sdk.f2">End-to-end business trace key</dd>
+              </div>
+              <div class="envelope-row">
+                <dt>traceparent</dt>
+                <dd data-i18n="sdk.f3">W3C OpenTelemetry propagation</dd>
+              </div>
+              <div class="envelope-row">
+                <dt>idempotency_key</dt>
+                <dd data-i18n="sdk.f4">JetStream Nats-Msg-Id deduplication</dd>
+              </div>
+              <div class="envelope-row">
+                <dt>payload_ref</dt>
+                <dd data-i18n="sdk.f5">Automatic NATS Object Store Claim-Check</dd>
+              </div>
+              <div class="envelope-row">
+                <dt>TestKit</dt>
+                <dd data-i18n="sdk.f6">In-memory mock client in all 5 SDKs</dd>
+              </div>
+            </dl>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: Operations, Embedded Console, Security & Observability -->
+    <section id="operations" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="ops.title">Day-two operations built into the binary</h2>
+          <p data-i18n="ops.lead">
+            No separate frontend build pipeline or sidecar admin tool. Siroq embeds a real-time dark/light Web Console alongside Prometheus metrics, OpenTelemetry tracing, RBAC, and native alerting.
+          </p>
+        </div>
+
+        <div class="ops-grid">
+          <!-- High-fidelity embedded console snapshot -->
+          <div class="console-mock" aria-label="Siroq embedded Web Console preview">
+            <div class="console-mock-bar">
+              <span>siroq.tranchida.cloud/ui/</span>
+              <span class="badge badge-ok">SSE live</span>
+            </div>
+            <div class="console-mock-body">
+              <div class="console-mock-rail" aria-hidden="true">
+                <span class="is-active" data-i18n="ops.railDash">Dashboard</span>
+                <span data-i18n="ops.railMed">Mediations</span>
+                <span data-i18n="ops.railAudit">Audit &amp; Replay</span>
+                <span data-i18n="ops.railQueue">Queues &amp; DLQ</span>
+                <span data-i18n="ops.railEng">Engines</span>
+                <span data-i18n="ops.railCfg">Config &amp; Secrets</span>
+              </div>
+              <div class="console-mock-main">
+                <div class="mock-kpi-row">
+                  <div class="mock-kpi">
+                    <div class="k-label" data-i18n="ops.kpiEng">Active Engines</div>
+                    <div class="k-val">2 <span style="font-size:0.75rem;color:#2EC486;font-weight:500;">HA</span></div>
+                  </div>
+                  <div class="mock-kpi">
+                    <div class="k-label" data-i18n="ops.kpiAud">Audited (24h)</div>
+                    <div class="k-val">48,920</div>
+                  </div>
+                  <div class="mock-kpi">
+                    <div class="k-label" data-i18n="ops.kpiDlq">DLQ Depth</div>
+                    <div class="k-val" style="color:#F0A93B;">1</div>
+                  </div>
+                </div>
+
+                <table class="mock-table">
+                  <thead>
+                    <tr>
+                      <th>Engine</th>
+                      <th>Mediation</th>
+                      <th>Role</th>
+                      <th>State</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>engine-eu-1</td>
+                      <td>erp-sftp-poller@2.1.0</td>
+                      <td><span class="badge badge-ok">LEADER</span></td>
+                      <td>RUNNING</td>
+                    </tr>
+                    <tr>
+                      <td>engine-eu-2</td>
+                      <td>erp-sftp-poller@2.1.0</td>
+                      <td><span class="badge badge-muted">STANDBY</span></td>
+                      <td>STANDBY</td>
+                    </tr>
+                    <tr>
+                      <td>engine-eu-1/2</td>
+                      <td>orders-js-logic@1.0.0</td>
+                      <td><span class="badge badge-replay">ACTIVE</span></td>
+                      <td>RUNNING</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="ops-pillars">
+            <div class="ops-pillar">
+              <h3 data-i18n="ops.p1Title">Audit explorer, queue copy/move &amp; surgical replay</h3>
+              <p data-i18n="ops.p1Body">Search exchanges by correlation ID, header, mediation, or status across monthly partitioned PostgreSQL tables. Inspect input/output diffs, edit a broken payload, replay directly onto an engine, or copy and move messages between JetStream queues.</p>
+            </div>
+            <div class="ops-pillar">
+              <h3 data-i18n="ops.p2Title">Security &amp; 3-role RBAC</h3>
+              <p data-i18n="ops.p2Body">AES-256-GCM encrypted secrets at rest and in NATS KV, Argon2id local auth with HttpOnly JWT + CSRF protection, optional OIDC/SSO (Keycloak, Entra ID, Authentik), and Viewer / Operator / Admin permissions.</p>
+            </div>
+            <div class="ops-pillar">
+              <h3 data-i18n="ops.p3Title">Observability &amp; native alerting</h3>
+              <p data-i18n="ops.p3Body">Prometheus /metrics on every role, OpenTelemetry OTLP export, structured slog JSON logs, and built-in alerting rules (dlq_depth, engine_offline, mediation_failed, error_rate) dispatching to Webhook, SMTP Mail, Telegram, and Webex.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 5: Deployment Modes -->
+    <section id="deploy" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="deploy.title">Start on a laptop, promote to distributed HA</h2>
+          <p data-i18n="deploy.lead">
+            The exact same binary powers single-node edge installations and multi-instance Kubernetes clusters with zero architectural rewrite.
+          </p>
+        </div>
+
+        <div class="deploy-grid">
+          <article class="deploy-panel">
+            <div class="deploy-panel-head">
+              <h3 data-i18n="deploy.m1Title">Single binary (dev &amp; edge)</h3>
+              <button type="button" class="copy-btn" data-copy-target="deploy-standalone" data-i18n="common.copy">Copy</button>
+            </div>
+            <p data-i18n="deploy.m1Body">Embedded NATS JetStream, SQLite WAL, Control Plane, Web Console, Gateway, Auditor, and local Engine in one command.</p>
+            <pre id="deploy-standalone" class="deploy-code"># 1. Start the full ESB locally
+siroq start
+
+# 2. Test your mediation offline (no infra)
+siroq test ./examples/orders-js-logic
+
+# 3. Configure properties and hot-deploy
+siroq ctl config set vat.rate "0.20"
+siroq ctl deploy --wait ./examples/orders-js-logic</pre>
+          </article>
+
+          <article class="deploy-panel is-featured">
+            <div class="deploy-panel-head">
+              <h3 data-i18n="deploy.m2Title">Distributed HA (Docker &amp; K8s)</h3>
+              <button type="button" class="copy-btn" data-copy-target="deploy-cluster" data-i18n="common.copy">Copy</button>
+            </div>
+            <p data-i18n="deploy.m2Body">Split into dedicated roles on external NATS JetStream and PostgreSQL 17, shipped with a distroless non-root Containerfile and Kustomize manifests.</p>
+            <pre id="deploy-cluster" class="deploy-code"># Control Plane + 2 HA Engines + Gateway + Auditor
+# backed by PostgreSQL 17 and NATS JetStream
+docker compose -f deploy/docker-compose.yml up -d
+
+# Deploy to Kubernetes (includes ServiceMonitor)
+kubectl apply -k deploy/k8s/</pre>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Closing CTA -->
+    <section class="closing-cta">
+      <div class="container closing-inner">
+        <div class="closing-copy">
+          <h2 data-i18n="closing.title">Ready to modernize your integration backbone?</h2>
+          <p data-i18n="closing.lead">
+            Evaluate Siroq on your own integration flows, run the 5-language Compatibility Test Kit, or reach out for an architecture review and private demo.
+          </p>
+        </div>
+        <div class="closing-actions">
+          <a href="mailto:contact@tranchida.cloud?subject=Siroq%20ESB%20Demo" class="btn btn-primary" data-i18n="closing.ctaDemo">Request a demo</a>
+          <a href="https://github.com/tranchida/siroq" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" data-i18n="closing.ctaRepo">View repository</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>Siroq</strong> — <span data-i18n="footer.tagline">Enterprise Service Bus in Go · siroq.tranchida.cloud</span>
+      </div>
+      <div class="footer-links">
+        <a href="#comparison" data-i18n="nav.why">Why Siroq</a>
+        <a href="#mediations" data-i18n="nav.mediations">Mediations</a>
+        <a href="#sdks" data-i18n="nav.sdks">Polyglot SDKs</a>
+        <a href="#operations" data-i18n="nav.operations">Operations</a>
+        <a href="mailto:contact@tranchida.cloud">contact@tranchida.cloud</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
