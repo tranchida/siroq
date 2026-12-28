@@ -621,11 +621,20 @@ func (e *Engine) reconcileBundle(ctx context.Context, dep broker.BundleDeploymen
 			e.opts.LeaseRenewInterval,
 			func() error {
 				if err := candidate.camelCtx.Start(); err != nil {
+					e.mu.Lock()
+					candidate.state = "FAILED"
+					candidate.role = "STANDBY"
+					candidate.lastError = err.Error()
+					candidate.updatedAt = time.Now().UTC()
+					e.mu.Unlock()
+					e.opts.Metrics.SetSingletonLeader(e.opts.EngineID, e.opts.Group, name, false)
+					e.publishHeartbeat(ctx)
 					return err
 				}
 				e.mu.Lock()
 				candidate.state = "RUNNING"
 				candidate.role = "LEADER"
+				candidate.lastError = ""
 				candidate.updatedAt = time.Now().UTC()
 				e.mu.Unlock()
 				e.opts.Metrics.SetSingletonLeader(e.opts.EngineID, e.opts.Group, name, true)

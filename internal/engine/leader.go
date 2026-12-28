@@ -65,6 +65,11 @@ type leaseRecord struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+const (
+	defaultAcquireBackoffInitial = 1 * time.Second
+	defaultAcquireBackoffMax     = 30 * time.Second
+)
+
 // leaderElector manages a distributed NATS KV lease for a singleton mediation bundle.
 // When this engine wins the lease, onAcquire() starts the bundle; when leadership is lost
 // or released, onRelease() stops it cleanly.
@@ -75,15 +80,19 @@ type leaderElector struct {
 	group         string
 	mediation     string
 	renewInterval time.Duration
+	retryInitial  time.Duration
+	retryMax      time.Duration
 	onAcquire     func() error
 	onRelease     func()
 	logger        *slog.Logger
 
-	mu       sync.Mutex
-	isLeader bool
-	rev      uint64
-	cancel   context.CancelFunc
-	done     chan struct{}
+	mu          sync.Mutex
+	isLeader    bool
+	rev         uint64
+	retryDelay  time.Duration
+	nextRetryAt time.Time
+	cancel      context.CancelFunc
+	done        chan struct{}
 }
 
 func newLeaderElector(
@@ -104,6 +113,8 @@ func newLeaderElector(
 		group:         group,
 		mediation:     mediation,
 		renewInterval: renewInterval,
+		retryInitial:  defaultAcquireBackoffInitial,
+		retryMax:      defaultAcquireBackoffMax,
 		onAcquire:     onAcquire,
 		onRelease:     onRelease,
 		logger:        logger.With("lockKey", fmt.Sprintf("lock.%s.%s", group, mediation)),
@@ -161,8 +172,51 @@ func (l *leaderElector) payload() []byte {
 	return raw
 }
 
+func (l *leaderElector) canAttemptAcquire(now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return !l.isLeader && (l.nextRetryAt.IsZero() || !now.Before(l.nextRetryAt))
+}
+
+func (l *leaderElector) nextRetryDelay(now time.Time) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.isLeader || l.nextRetryAt.IsZero() {
+		return 0
+	}
+	if !now.Before(l.nextRetryAt) {
+		return 0
+	}
+	return l.nextRetryAt.Sub(now)
+}
+
+func (l *leaderElector) recordAcquireFailure(now time.Time) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	initial := l.retryInitial
+	if initial <= 0 {
+		initial = defaultAcquireBackoffInitial
+	}
+	maxDelay := l.retryMax
+	if maxDelay < initial {
+		maxDelay = initial
+	}
+	delay := l.retryDelay
+	if delay <= 0 {
+		delay = initial
+	} else {
+		delay *= 2
+	}
+	if delay > maxDelay {
+		delay = maxDelay
+	}
+	l.retryDelay = delay
+	l.nextRetryAt = now.Add(delay)
+	return delay
+}
+
 func (l *leaderElector) tryAcquire(ctx context.Context) bool {
-	if l.kv == nil {
+	if l.kv == nil || !l.canAttemptAcquire(time.Now()) {
 		return false
 	}
 	rev, err := l.kv.Create(ctx, l.lockKey, l.payload())
@@ -172,7 +226,9 @@ func (l *leaderElector) tryAcquire(ctx context.Context) bool {
 
 	if l.onAcquire != nil {
 		if err := l.onAcquire(); err != nil {
-			l.logger.Error("singleton bundle failed to start after winning lease; releasing lock", "error", err)
+			backoff := l.recordAcquireFailure(time.Now())
+			l.logger.Error("singleton bundle failed to start after winning lease; releasing lock",
+				"error", err, "retryIn", backoff)
 			_ = l.kv.Delete(ctx, l.lockKey)
 			return false
 		}
@@ -181,6 +237,8 @@ func (l *leaderElector) tryAcquire(ctx context.Context) bool {
 	l.mu.Lock()
 	l.isLeader = true
 	l.rev = rev
+	l.retryDelay = 0
+	l.nextRetryAt = time.Time{}
 	l.mu.Unlock()
 
 	l.logger.Info("acquired singleton leadership", "rev", rev)
@@ -227,6 +285,32 @@ func (l *leaderElector) loop(ctx context.Context) {
 		watchCh = watcher.Updates()
 	}
 
+	var (
+		retryTimer *time.Timer
+		retryCh    <-chan time.Time
+	)
+	stopRetryTimer := func() {
+		if retryTimer != nil {
+			if !retryTimer.Stop() {
+				select {
+				case <-retryTimer.C:
+				default:
+				}
+			}
+			retryTimer = nil
+			retryCh = nil
+		}
+	}
+	armRetryTimer := func() {
+		stopRetryTimer()
+		if delay := l.nextRetryDelay(time.Now()); delay > 0 {
+			retryTimer = time.NewTimer(delay)
+			retryCh = retryTimer.C
+		}
+	}
+	defer stopRetryTimer()
+	armRetryTimer()
+
 	ticker := time.NewTicker(l.renewInterval)
 	defer ticker.Stop()
 
@@ -243,16 +327,27 @@ func (l *leaderElector) loop(ctx context.Context) {
 				continue
 			}
 			op := entry.Operation()
-			if (op == jetstream.KeyValueDelete || op == jetstream.KeyValuePurge) && !l.IsLeader() {
+			if (op == jetstream.KeyValueDelete || op == jetstream.KeyValuePurge) && l.canAttemptAcquire(time.Now()) {
 				l.tryAcquire(ctx)
+				armRetryTimer()
+			}
+		case <-retryCh:
+			retryTimer = nil
+			retryCh = nil
+			if !l.IsLeader() && l.kv != nil {
+				if _, err := l.kv.Get(ctx, l.lockKey); errors.Is(err, jetstream.ErrKeyNotFound) {
+					l.tryAcquire(ctx)
+					armRetryTimer()
+				}
 			}
 		case <-ticker.C:
 			if l.IsLeader() {
 				l.renew(ctx)
-			} else {
+			} else if l.canAttemptAcquire(time.Now()) {
 				// Also detect expired keys if watch missed an event.
 				if _, err := l.kv.Get(ctx, l.lockKey); errors.Is(err, jetstream.ErrKeyNotFound) {
 					l.tryAcquire(ctx)
+					armRetryTimer()
 				}
 			}
 		}
