@@ -908,6 +908,9 @@ func buildBundleContext(
 
 	camelCtx := gocamel.NewCamelContext()
 	RegisterComponents(camelCtx, policy)
+	if err := RegisterDefaultRepositories(camelCtx, medName, brk); err != nil {
+		return nil, nil, nil, false, err
+	}
 	if err := RegisterBundleScripts(camelCtx, b, lookup, seal, logger); err != nil {
 		return nil, nil, nil, false, err
 	}
@@ -987,6 +990,32 @@ func buildBundleContext(
 	}
 
 	return camelCtx, routeIDs, masker, isSingletonBundle(b, graphs), nil
+}
+
+// RegisterDefaultRepositories binds Siroq's built-in stateful repositories into
+// camelCtx's component registry so YAML routes can reference them directly
+// (e.g. `aggregationRepository: nats-kv` or `aggregationRepository: memory`).
+// When brk is nil (offline validation or `siroq test`), "nats-kv" falls back to
+// an isolated in-memory repository so routes validate and test without NATS.
+func RegisterDefaultRepositories(camelCtx *gocamel.CamelContext, mediationName string, brk *broker.Broker) error {
+	if camelCtx == nil {
+		return nil
+	}
+	reg := camelCtx.GetComponentRegistry()
+	reg.Bind("memory", gocamel.NewMemoryAggregationRepository())
+
+	if brk != nil && brk.AggregationsKV() != nil {
+		kvRepo, err := camelNATS.NewNATSKVAggregationRepository(brk.AggregationsKV(), camelNATS.NATSKVAggregationOptions{
+			Prefix: mediationName,
+		})
+		if err != nil {
+			return fmt.Errorf("initializing nats-kv aggregation repository for %s: %w", mediationName, err)
+		}
+		reg.Bind("nats-kv", kvRepo)
+	} else {
+		reg.Bind("nats-kv", gocamel.NewMemoryAggregationRepository())
+	}
+	return nil
 }
 
 // RegisterBundleScripts compiles all JavaScript processor files under scripts/

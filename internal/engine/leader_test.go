@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/tranchida/siroq/internal/broker"
 )
 
@@ -307,4 +308,149 @@ func TestEngineSingletonFileMissingDirBackoffAndAutoRecovery(t *testing.T) {
 	if !recovered {
 		t.Fatalf("expected file-watcher to auto-recover to RUNNING/LEADER after dir creation; status=%+v", eng.Status().Mediations)
 	}
+}
+
+func TestEngineAggregateWithNATSKVRepository(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	b, err := broker.Open(ctx, broker.Options{
+		Embedded: true,
+		StoreDir: t.TempDir(),
+		Port:     -1,
+		LockTTL:  2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("broker.Open() error = %v", err)
+	}
+	defer b.Close()
+
+	eng, err := New(Options{
+		EngineID:           "agg-eng-1",
+		Group:              "agg-group",
+		WorkBaseDir:        t.TempDir(),
+		Broker:             b,
+		HeartbeatInterval:  150 * time.Millisecond,
+		LeaseRenewInterval: 250 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Stop()
+
+	aggRoute := `- route:
+    id: agg-pairs
+    from:
+      uri: "nats-js:siroq.msg.pairs.in?stream=SIROQ_MSG&durable=pairs-worker"
+      steps:
+        - aggregate:
+            correlationExpression:
+              simple: "${header.X-Pair-Key}"
+            completionSize: 2
+            completionTimeout: 5s
+            aggregationStrategy: groupedMessage
+            aggregationRepository: nats-kv
+            steps:
+              - marshal:
+                  json: {}
+              - to: "nats-js:siroq.msg.pairs.out?stream=SIROQ_MSG"
+`
+	bundleObj := buildTestBundle(t, "pairs-agg", "1.0.0", aggRoute, "")
+	if err := b.PutBundleDeployment(ctx, broker.BundleDeployment{
+		MediationName: "pairs-agg",
+		TargetGroup:   "agg-group",
+		Version:       "1.0.0",
+		DesiredState:  "DEPLOYED",
+		Checksum:      bundleObj.Checksum,
+		Archive:       bundleObj.Archive,
+		UpdatedAt:     time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		st := mediationStateOf(eng, "pairs-agg")
+		if st != nil && st.State == "RUNNING" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if st := mediationStateOf(eng, "pairs-agg"); st == nil || st.State != "RUNNING" {
+		t.Fatalf("pairs-agg did not reach RUNNING; status=%+v", eng.Status().Mediations)
+	}
+
+	// Publish first half of pair -> persisted in siroq_aggregations KV.
+	pub := func(key, typ, body string) {
+		t.Helper()
+		msg := &natsMsgHelper{key: key, typ: typ, body: body}
+		if err := publishTestPair(b, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pub("doc-42", "xml", "<doc>42</doc>")
+
+	// Wait until the pending group appears in siroq_aggregations KV.
+	kvDeadline := time.Now().Add(4 * time.Second)
+	foundKV := false
+	for time.Now().Before(kvDeadline) {
+		lister, lErr := b.AggregationsKV().ListKeysFiltered(ctx, "pairs-agg.*")
+		if lErr == nil {
+			for range lister.Keys() {
+				foundKV = true
+			}
+			_ = lister.Stop()
+			if foundKV {
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !foundKV {
+		t.Fatal("expected pending aggregation group to be persisted in siroq_aggregations KV")
+	}
+
+	// Publish second half -> combined JSON published to siroq.msg.pairs.out!
+	pub("doc-42", "pdf", "JVBERi0x")
+
+	outDeadline := time.Now().Add(5 * time.Second)
+	var outMsgs []broker.DLQMessage
+	for time.Now().Before(outDeadline) {
+		outMsgs, _ = b.ListStreamMessages(ctx, broker.StreamMessages, "siroq.msg.pairs.out", 10)
+		if len(outMsgs) >= 1 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if len(outMsgs) != 1 {
+		t.Fatalf("expected 1 combined message on siroq.msg.pairs.out, got %d", len(outMsgs))
+	}
+	// nats-js delivers message bodies as []byte, which marshal:json encodes as base64:
+	// "<doc>42</doc>" -> "PGRvYz40MjwvZG9jPg==", "JVBERi0x" -> "SlZCRVJpMHg=".
+	bodyStr := string(outMsgs[0].Body)
+	if !strings.Contains(bodyStr, "PGRvYz40MjwvZG9jPg==") || !strings.Contains(bodyStr, "SlZCRVJpMHg=") {
+		t.Fatalf("unexpected combined payload: %s", bodyStr)
+	}
+	if !strings.Contains(bodyStr, `"X-Pair-Type":"xml"`) || !strings.Contains(bodyStr, `"X-Pair-Type":"pdf"`) {
+		t.Fatalf("combined payload missing headers: %s", bodyStr)
+	}
+}
+
+type natsMsgHelper struct {
+	key  string
+	typ  string
+	body string
+}
+
+func publishTestPair(b *broker.Broker, m *natsMsgHelper) error {
+	msg := nats.NewMsg("siroq.msg.pairs.in")
+	msg.Data = []byte(m.body)
+	msg.Header.Set("X-Pair-Key", m.key)
+	msg.Header.Set("X-Pair-Type", m.typ)
+	return b.Conn().PublishMsg(msg)
 }

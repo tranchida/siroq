@@ -139,6 +139,42 @@ func RenderRouteGraph(mediationName string, routeIdx int, spec *yamldsl.RouteSpe
 		b.drawDashedErrorEdge(fromX+nodeW/2, fromY+nodeH, ehX, ehY+nodeH/2, "on error")
 	}
 
+	// 4. Render optional route-level onException clauses below "from" / errorHandler.
+	for oeIdx, oe := range spec.OnExceptions {
+		oeY := max(b.maxY+gapY+10, fromY+nodeH+gapY+18)
+		oeX := fromX + 48
+		oeID := fmt.Sprintf("onexception-%d-%d", routeIdx, oeIdx)
+		label := "onException *"
+		if len(oe.Exceptions) > 0 {
+			label = "onException " + strings.Join(oe.Exceptions, ", ")
+		}
+		attrs := map[string]string{
+			"handled":   fmt.Sprintf("%v", oe.Handled),
+			"continued": fmt.Sprintf("%v", oe.Continued),
+		}
+		if oe.MaxRedeliveries != nil {
+			attrs["maxRedeliveries"] = fmt.Sprintf("%d", *oe.MaxRedeliveries)
+		}
+		if oe.RedeliveryDelay != "" {
+			attrs["redeliveryDelay"] = oe.RedeliveryDelay
+		}
+		oeDetail := GraphNodeDetail{
+			ID:         oeID,
+			RouteID:    routeID,
+			Kind:       "onException",
+			Label:      truncateMiddle(label, 24),
+			Subtitle:   strings.Join(oe.Exceptions, ", "),
+			Attributes: attrs,
+			Line:       oe.Line,
+			Column:     oe.Column,
+		}
+		b.drawNode(oeDetail, oeX, oeY)
+		b.drawDashedErrorEdge(fromX+nodeW/2, fromY+nodeH, oeX, oeY+nodeH/2, "onException")
+		if len(oe.Steps) > 0 {
+			_, _, _ = b.layoutSteps(oe.Steps, oeX+nodeW+gapX, oeY, oeX+nodeW, oeY+nodeH/2, "")
+		}
+	}
+
 	width := max(b.maxX+padX+16, 420)
 	height := max(b.maxY+padY+16, 140)
 
@@ -398,11 +434,11 @@ func nodeStyle(kind string) (accent, badgeBg, badgeText string) {
 		return "#C45A11", "#FDF3EC", "#9E460B"
 	case "to", "tod", "wiretap", "enrich", "pollenrich":
 		return "#1D4ED8", "#EEF4FF", "#1E40AF"
-	case "choice", "when", "otherwise", "filter", "split", "aggregate", "multicast", "dotry", "docatch", "dofinally":
+	case "choice", "when", "otherwise", "filter", "split", "aggregate", "resequence", "multicast", "loadbalance", "dotry", "docatch", "dofinally", "circuitbreaker", "saga":
 		return "#6D28D9", "#F5F3FF", "#5B21B6"
-	case "errorhandler", "throwexception", "stop":
+	case "errorhandler", "onexception", "onfallback", "compensation", "throwexception", "stop":
 		return "#B42318", "#FEF0EE", "#9A1E15"
-	case "setbody", "setheader", "removeheader", "marshal", "unmarshal", "convertbodyto", "transform":
+	case "setbody", "setheader", "removeheader", "marshal", "unmarshal", "convertbodyto", "transform", "claimcheck":
 		return "#157347", "#EAF7F0", "#115E3A"
 	default:
 		return "#475569", "#F1F5F9", "#334155"

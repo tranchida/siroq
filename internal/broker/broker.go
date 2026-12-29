@@ -47,9 +47,10 @@ type Broker struct {
 	js       jetstream.JetStream
 	bundles  jetstream.KeyValue
 	config   jetstream.KeyValue
-	engines  jetstream.KeyValue
-	locks    jetstream.KeyValue
-	payloads jetstream.ObjectStore
+	engines      jetstream.KeyValue
+	locks        jetstream.KeyValue
+	aggregations jetstream.KeyValue
+	payloads     jetstream.ObjectStore
 
 	closeOnce sync.Once
 }
@@ -233,6 +234,14 @@ func (b *Broker) ensureTopology(ctx context.Context, lockTTL time.Duration) erro
 		return fmt.Errorf("provisioning KV %s: %w", KVLocks, err)
 	}
 
+	if b.aggregations, err = b.js.CreateOrUpdateKeyValue(ctx, jetstream.KeyValueConfig{
+		Bucket:      KVAggregations,
+		Description: "Persistent Aggregator EIP correlation state",
+		Storage:     jetstream.FileStorage,
+	}); err != nil {
+		return fmt.Errorf("provisioning KV %s: %w", KVAggregations, err)
+	}
+
 	if b.payloads, err = b.js.CreateOrUpdateObjectStore(ctx, jetstream.ObjectStoreConfig{
 		Bucket:      ObjPayloads,
 		Description: "Externalized large payloads (Claim Check)",
@@ -269,6 +278,9 @@ func (b *Broker) EnginesKV() jetstream.KeyValue { return b.engines }
 
 // LocksKV returns the KV bucket for singleton distributed locks.
 func (b *Broker) LocksKV() jetstream.KeyValue { return b.locks }
+
+// AggregationsKV returns the persistent KV bucket for Aggregator EIP state.
+func (b *Broker) AggregationsKV() jetstream.KeyValue { return b.aggregations }
 
 // PayloadsStore returns the JetStream Object Store for large payloads.
 func (b *Broker) PayloadsStore() jetstream.ObjectStore { return b.payloads }

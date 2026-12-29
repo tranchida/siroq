@@ -10,28 +10,28 @@ require (
 	github.com/nats-io/nats-server/v2 v2.15.3
 	github.com/nats-io/nats.go v1.55.0
 	github.com/prometheus/client_golang v1.23.2
-	github.com/tranchida/gocamel v1.3.0
-	github.com/tranchida/gocamel/components/anthropic v1.3.0
-	github.com/tranchida/gocamel/components/cron v1.3.0
-	github.com/tranchida/gocamel/components/file v1.3.0
-	github.com/tranchida/gocamel/components/ftp v1.3.0
-	github.com/tranchida/gocamel/components/grpc v1.3.0
-	github.com/tranchida/gocamel/components/jev v1.3.0
-	github.com/tranchida/gocamel/components/kafka v1.3.0
-	github.com/tranchida/gocamel/components/mail v1.3.0
-	github.com/tranchida/gocamel/components/mongodb v1.3.0
-	github.com/tranchida/gocamel/components/nats v1.3.0
-	github.com/tranchida/gocamel/components/ollama v1.3.0
-	github.com/tranchida/gocamel/components/openai v1.3.0
-	github.com/tranchida/gocamel/components/redis v1.3.0
-	github.com/tranchida/gocamel/components/sftp v1.3.0
-	github.com/tranchida/gocamel/components/smb v1.3.0
-	github.com/tranchida/gocamel/components/stomp v1.3.0
-	github.com/tranchida/gocamel/components/telegram v1.3.0
-	github.com/tranchida/gocamel/components/webex v1.3.0
-	github.com/tranchida/gocamel/dsl/yaml v1.3.0
-	github.com/tranchida/gocamel/observability/otel v1.3.0
-	github.com/tranchida/gocamel/observability/prometheus v1.3.0
+	github.com/tranchida/gocamel v1.4.0
+	github.com/tranchida/gocamel/components/anthropic v1.4.0
+	github.com/tranchida/gocamel/components/cron v1.4.0
+	github.com/tranchida/gocamel/components/file v1.4.0
+	github.com/tranchida/gocamel/components/ftp v1.4.0
+	github.com/tranchida/gocamel/components/grpc v1.4.0
+	github.com/tranchida/gocamel/components/jev v1.4.0
+	github.com/tranchida/gocamel/components/kafka v1.4.0
+	github.com/tranchida/gocamel/components/mail v1.4.0
+	github.com/tranchida/gocamel/components/mongodb v1.4.0
+	github.com/tranchida/gocamel/components/nats v1.4.0
+	github.com/tranchida/gocamel/components/ollama v1.4.0
+	github.com/tranchida/gocamel/components/openai v1.4.0
+	github.com/tranchida/gocamel/components/redis v1.4.0
+	github.com/tranchida/gocamel/components/sftp v1.4.0
+	github.com/tranchida/gocamel/components/smb v1.4.0
+	github.com/tranchida/gocamel/components/stomp v1.4.0
+	github.com/tranchida/gocamel/components/telegram v1.4.0
+	github.com/tranchida/gocamel/components/webex v1.4.0
+	github.com/tranchida/gocamel/dsl/yaml v1.4.0
+	github.com/tranchida/gocamel/observability/otel v1.4.0
+	github.com/tranchida/gocamel/observability/prometheus v1.4.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.45.0
 	go.opentelemetry.io/otel/sdk v1.47.0

@@ -283,6 +283,9 @@ func runCase(
 	camelCtx := gocamel.NewCamelContext()
 	engine.RegisterComponents(camelCtx, policy)
 	camelCtx.AddComponent(mockScheme, mockReg)
+	if err := engine.RegisterDefaultRepositories(camelCtx, medName, nil); err != nil {
+		return fail(fmt.Sprintf("registering default repositories: %v", err))
+	}
 	if err := engine.RegisterBundleScripts(camelCtx, b, lookup, seal, logger); err != nil {
 		return fail(fmt.Sprintf("compiling bundle scripts: %v", err))
 	}

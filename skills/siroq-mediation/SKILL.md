@@ -100,22 +100,25 @@ Each file under `routes/*.yaml` is a YAML list of `- route:` (recommended, allow
       handled: true
   ```
 
-> **Do NOT use** unsupported top-level Apache Camel YAML keys: `beans`, `routeConfiguration`, `routeTemplate`, `templatedRoute`, `rest`, `errorHandler` (top-level), `intercept`, or `onException`. Keep error handling inside each `route:` or on `nats-js:` consumer parameters.
+> **Do NOT use** unsupported top-level Apache Camel YAML keys: `beans`, `routeConfiguration`, `routeTemplate`, `templatedRoute`, `rest`, `errorHandler` (top-level), `intercept`, or `onException` (top-level). Keep `errorHandler` and `onException` inside each `route:` or on `nats-js:` consumer parameters.
 
 ### Supported steps
 | Category | Step keys |
 |---|---|
 | Endpoints | `to`, `toD`, `wireTap`, `enrich`, `pollEnrich` |
-| Transformation | `setBody`, `transform`, `setHeader`, `setProperty`, `removeHeader`, `removeHeaders`, `removeProperty`, `removeProperties`, `marshal`, `unmarshal` |
-| Logic & Routing | `process`, `choice` (`when` / `otherwise`), `filter`, `stop`, `split`, `loop`, `multicast`, `pipeline`, `recipientList`, `routingSlip`, `dynamicRouter` |
-| Reliability & Control | `doTry`, `delay`, `throttle`, `sample`, `validate`, `idempotentConsumer`, `log` |
+| Transformation | `setBody`, `transform`, `setHeader`, `setProperty`, `removeHeader`, `removeHeaders`, `removeProperty`, `removeProperties`, `marshal`, `unmarshal`, `claimCheck` |
+| Logic & Routing | `process`, `choice` (`when` / `otherwise`), `filter`, `stop`, `split` (`tokenize`, `xpath`, `simple`), `aggregate`, `resequence`, `loop`, `multicast`, `loadBalance`, `pipeline`, `recipientList`, `routingSlip`, `dynamicRouter` |
+| Reliability & Control | `doTry`, `circuitBreaker` (`onFallback`), `saga` (`actions` / `compensation`), `delay`, `throttle`, `sample`, `validate`, `idempotentConsumer`, `log` |
 
-### Expressions & DataFormats
+### Expressions, Aggregation & DataFormats
 - Expressions accept `simple` or `constant`:
   - `simple: "${header.X-Order-Tier} == 'VIP'"`
   - `constant: "Hello World"`
-  - Note: `${body}`, `${header.Name}`, `${headers.Name}`, `${exchangeProperty.Name}`, `${date:now:2006-01-02}` (Go time layout).
-- Supported `marshal` / `unmarshal` data formats: `json`, `xml`, `csv`, `zip`, `tarGz`.
+  - Note: `${body}`, `${header.Name}`, `${headers.Name}`, `${exchangeProperty.Name}`, `${date:now:2006-01-02}` (Go time layout), `${base64:encode:body}`.
+- Supported `marshal` / `unmarshal` data formats: `json`, `xml`, `csv`, `zip`, `tarGz`, `rss`.
+- **`aggregate` built-ins**:
+  - Built-in `aggregationStrategy` names: `groupedBody` (default, collects bodies into `[]any`), `groupedMessage` (collects `{"body", "headers"}` objects), `useLatest`, `useOriginal`, `stringConcat`.
+  - Built-in `aggregationRepository` names in Siroq: `nats-kv` (persistent JetStream KV `siroq_aggregations`, isolated per mediation, auto-restores `completionTimeout` across restarts/failover, falls back to in-memory in `siroq test`) and `memory` (default).
 
 ### Available Connector Schemes
 - **Built-in**: `direct`, `seda`, `chan`, `timer`, `http`, `https`, `template`, `sql`, `sql-stored`, `net`, `mock`, `validator` (`exec` is disabled by default unless engine runs with `--allow-exec`).

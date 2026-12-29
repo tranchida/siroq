@@ -18,10 +18,11 @@ const (
 	StreamEvents   = "SIROQ_EVENTS"
 
 	// KV bucket names provisioned by Siroq.
-	KVBundles = "siroq_bundles"
-	KVConfig  = "siroq_config"
-	KVEngines = "siroq_engines"
-	KVLocks   = "siroq_locks"
+	KVBundles      = "siroq_bundles"
+	KVConfig       = "siroq_config"
+	KVEngines      = "siroq_engines"
+	KVLocks        = "siroq_locks"
+	KVAggregations = "siroq_aggregations"
 
 	// Object Store bucket name for large payloads.
 	ObjPayloads = "siroq_payloads"
