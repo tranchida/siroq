@@ -9,16 +9,16 @@ import (
 	"github.com/tranchida/siroq/internal/crypto"
 )
 
-var placeholderPattern = regexp.MustCompile(`\{\{(prop|secret):([a-zA-Z0-9._-]+)\}\}`)
+var placeholderPattern = regexp.MustCompile(`\{\{(prop|secret):([a-zA-Z0-9._-]+)(:([^}]*))?\}\}`)
 
 // ConfigLookup resolves scoped properties and encrypted secrets.
 type ConfigLookup interface {
 	Lookup(scope, key string) (broker.ConfigRecord, bool)
 }
 
-// resolvePlaceholders replaces {{prop:key}}, {{secret:key}} and {{bundle.dir}}
-// in YAML content. Secret values are decrypted in memory, returned (deduplicated)
-// for downstream scrubbing, and never echoed in errors or logs.
+// resolvePlaceholders replaces {{prop:key}}, {{prop:key:default}}, {{secret:key}}
+// and {{bundle.dir}} in YAML content. Secret values are decrypted in memory,
+// returned (deduplicated) for downstream scrubbing, and never echoed in errors or logs.
 func resolvePlaceholders(
 	mediationName string,
 	workDir string,
@@ -38,13 +38,20 @@ func resolvePlaceholders(
 			return match
 		}
 		parts := placeholderPattern.FindStringSubmatch(match)
-		if len(parts) != 3 {
+		if len(parts) != 5 {
 			return match
 		}
 		kind := parts[1]
 		key := parts[2]
+		hasDefault := parts[3] != ""
+		defaultVal := parts[4]
 
-		val, err := resolveValue(mediationName, kind, key, lookup, seal)
+		if kind == "secret" && hasDefault {
+			resolveErr = fmt.Errorf("inline default value is not allowed on secret placeholder %q", key)
+			return match
+		}
+
+		val, err := resolveValueWithDefault(mediationName, kind, key, hasDefault, defaultVal, lookup, seal)
 		if err != nil {
 			resolveErr = err
 			return match
@@ -71,7 +78,22 @@ func resolveValue(
 	lookup ConfigLookup,
 	seal *crypto.Seal,
 ) (string, error) {
+	return resolveValueWithDefault(mediationName, kind, key, false, "", lookup, seal)
+}
+
+func resolveValueWithDefault(
+	mediationName string,
+	kind string,
+	key string,
+	hasDefault bool,
+	defaultVal string,
+	lookup ConfigLookup,
+	seal *crypto.Seal,
+) (string, error) {
 	if lookup == nil {
+		if kind == "prop" && hasDefault {
+			return defaultVal, nil
+		}
 		return "", fmt.Errorf("missing %s %q: config lookup not configured", kind, key)
 	}
 
@@ -80,6 +102,9 @@ func resolveValue(
 		rec, ok = lookup.Lookup("global", key)
 	}
 	if !ok {
+		if kind == "prop" && hasDefault {
+			return defaultVal, nil
+		}
 		return "", fmt.Errorf("missing required %s %q for mediation %s", kind, key, mediationName)
 	}
 

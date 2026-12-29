@@ -247,6 +247,19 @@ func TestResolvePlaceholdersReturnsUniqueSecrets(t *testing.T) {
 	if len(secrets) != 2 || secrets[0] != "secret-alpha-1234" || secrets[1] != "secret-beta-5678" {
 		t.Fatalf("secrets = %#v, want deduplicated [secret-alpha-1234, secret-beta-5678]", secrets)
 	}
+
+	// Default value on missing prop works, overridden when present, and forbidden on secrets.
+	withDefaults := []byte("timeout: {{prop:missing.timeout:5m}} host: {{prop:prop.host:fallback.local}}")
+	resDef, _, err := resolvePlaceholders("orders", "/tmp/work-1", withDefaults, cache, seal)
+	if err != nil {
+		t.Fatalf("resolvePlaceholders(withDefaults) error = %v", err)
+	}
+	if string(resDef) != "timeout: 5m host: api.example.com" {
+		t.Fatalf("resDef = %q, want %q", string(resDef), "timeout: 5m host: api.example.com")
+	}
+	if _, _, err := resolvePlaceholders("orders", "/tmp/work-1", []byte("tok: {{secret:key.a:bad}}"), cache, seal); err == nil {
+		t.Fatal("expected inline default on secret placeholder to fail")
+	}
 }
 
 func TestBuildBundleContextAuditHistoryAndSecretFreeFromURI(t *testing.T) {
